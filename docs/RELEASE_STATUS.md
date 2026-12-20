@@ -1,7 +1,11 @@
 # Release status: ScrollWeave Python/Rust 0.9.6
 
 ScrollWeave is a Rust-core Python library. The native build and regression tests were
-verified on Windows with Rust 1.93.1 and Python 3.12.7.
+verified on Windows with Rust 1.93.1 and Python 3.12.7. Published to PyPI as
+[scrollweave 0.9.6](https://pypi.org/project/scrollweave/0.9.6/) with Linux, Windows and
+macOS wheels plus an sdist. A clean `pip install scrollweave==0.9.6` environment passes
+`tools/smoke_test.py` and the stitching-mode checks. GitHub Release:
+[v0.9.6](https://github.com/xtr-hub/scrollweave/releases/tag/v0.9.6).
 
 The core package declares no runtime dependencies: the Python frontend uses the standard
 library and the Rust core uses no external crates. The optional `mask` extra installs
