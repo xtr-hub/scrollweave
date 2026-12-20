@@ -342,6 +342,16 @@ class ActualRustIntegrationTests(unittest.TestCase):
         self.assertEqual(result.image.width, w - rail)
         self.assertEqual(dirty_count(result.image, crop_rows(doc, 0, 180)), 0)
 
+    def test_crop_ui_without_torch_falls_back_to_place_only(self):
+        source = texture_image(40, 200)
+        frames = [crop_rows(source, o, 120) for o in (0, 40, 80)]
+        with patch(
+            'scrollweave.mask_model.predict_ui_masks',
+            side_effect=ModuleNotFoundError("No module named 'torch'"),
+        ):
+            result = stitch_basic(frames, options=AlignOptions(auto_trim=False, crop_ui=True))
+        self.assertEqual(dirty_count(result.image, crop_rows(source, 0, 180)), 0)
+
     def test_confidence_reported_without_diagnostics(self):
         source = texture_image(40, 200)
         frames = [crop_rows(source, o, 120) for o in (0, 40, 80)]

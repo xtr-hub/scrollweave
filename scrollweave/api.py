@@ -896,7 +896,7 @@ def stitch_basic(
             from .mask_model import predict_ui_masks
 
             ui_masks = predict_ui_masks(frames)
-        except InvalidArgumentError:
+        except (InvalidArgumentError, ImportError):
             options = replace(options, place_only=True)
     band = _viewport(viewport, frames[0].height, frames[0].width)
     return native_stitch(frames, poses, band, options, diagnostics, ui_masks)

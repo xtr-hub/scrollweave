@@ -33,7 +33,7 @@ algorithms in Rust using only the Rust and Python standard libraries.
 ## Testing completed
 
 - Python 3.10+ API syntax validation with `compileall` passed.
-- Python `unittest`, including API dispatch and PEP 517 packaging: 44 passed, 0 skipped
+- Python `unittest`, including API dispatch and PEP 517 packaging: 45 passed, 0 skipped
   with the native library built.
 - `cargo test --workspace --all-targets`, `cargo build --release --workspace` and the
   native FFI round trip passed on Windows with Rust 1.93.1. The 30 library, 5
@@ -82,7 +82,7 @@ algorithms in Rust using only the Rust and Python standard libraries.
    Windows.
 2. `python -m pip install . --no-build-isolation` must produce an importable
    `scrollweave` with native v7 ABI. Passed in a clean venv.
-3. Python integration tests must run with no skips. Passed: 44/44.
+3. Python integration tests must run with no skips. Passed: 45/45.
 4. Compare the 15-frame, 30-frame, UI and Japanese datasets against the same full-page
    truth, same positions and viewport, same coverage and masks. Track 1px geometry
    differences as a separate failure. The 15-frame suite passed on Windows; the 30,
@@ -95,4 +95,4 @@ algorithms in Rust using only the Rust and Python standard libraries.
 `pyproject.toml` declares no Python build requirements; `Cargo.toml` declares no
 third-party crates. The host must supply Python 3.10+, Rust/Cargo and an OS linker.
 The `.tar.gz` distribution is a source distribution and requires a native build. PyPI
-0.9.7 includes Linux, Windows and macOS wheels plus an sdist.
+0.9.8 includes Linux, Windows and macOS wheels plus an sdist.

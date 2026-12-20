@@ -1,11 +1,11 @@
-# Release status: ScrollWeave Python/Rust 0.9.7
+# Release status: ScrollWeave Python/Rust 0.9.8
 
 ScrollWeave is a Rust-core Python library. The native build and regression tests were
 verified on Windows with Rust 1.93.1 and Python 3.12.7. Published to PyPI as
-[scrollweave 0.9.7](https://pypi.org/project/scrollweave/0.9.7/) with Linux, Windows and
-macOS wheels plus an sdist. A clean `pip install scrollweave==0.9.7` environment passes
-`tools/smoke_test.py` and the stitching-mode checks. GitHub Release:
-[v0.9.7](https://github.com/xtr-hub/scrollweave/releases/tag/v0.9.7).
+[scrollweave 0.9.8](https://pypi.org/project/scrollweave/0.9.8/) with Linux, Windows and
+macOS wheels plus an sdist. A clean `pip install scrollweave==0.9.8` environment passes
+`tools/smoke_test.py` and the stitching-mode checks, including `crop_ui` without PyTorch.
+GitHub Release: [v0.9.8](https://github.com/xtr-hub/scrollweave/releases/tag/v0.9.8).
 
 The core package declares no runtime dependencies: the Python frontend uses the standard
 library and the Rust core uses no external crates. The optional `mask` extra installs
@@ -16,7 +16,7 @@ through ctypes, coordinates viewport and scroll estimation, and copies results.
 ## Verification on Windows
 
 `cargo test --workspace --all-targets` passes 49 tests (30 library, 8 edge-case,
-5 integration, 6 layered), Python `unittest` passes 44/44 with no skips, and
+5 integration, 6 layered), Python `unittest` passes 45/45 with no skips, and
 `tools/smoke_test.py --source` passes against the source tree at ABI version 7. The
 shipped 3-frame fixture reconstructs its 120x330 truth page byte-exactly with known
 positions, and the CLI stitch output is pixel-exact. `cargo clippy -D warnings`,
@@ -66,10 +66,13 @@ Timing at 390x844: CUDA end-to-end averages 23.9 ms per frame with 12.5 ms per f
 for mask prediction alone; CPU end-to-end measures about 175 ms per frame. The speed
 targets for this release are 50 ms per frame on GPU and 300 ms per frame on CPU.
 
-## Changes in 0.9.7
+## Changes in 0.9.8
 
-Version 0.9.7 hardens every stitching mode on the larger randomized corpus and removes
-the visible fragments that geometric cropping left behind.
+Version 0.9.8 fixes the `crop_ui` fallback when PyTorch is absent. The automatic
+predictor call now catches the import error raised by a missing `torch` and falls back
+to `place_only`, so a default zero-dependency install returns a clean cropped page
+instead of raising `ModuleNotFoundError`. A regression test covers the fallback. The
+0.9.7 hardening of every stitching mode on the larger randomized corpus is included.
 
 `crop_ui=True` now yields a clean page by itself. When no explicit `ui_masks` are
 supplied it calls the learned stationary-UI predictor automatically, aligns the full

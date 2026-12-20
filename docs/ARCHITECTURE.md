@@ -128,7 +128,7 @@ Windows with Rust 1.93.1.
 `pip install .` uses `build_backend.py`, a standard-library-only PEP 517 backend, to
 run `cargo build --release --lib -p scrollweave-ffi`. The resulting
 `libscrollweave_ffi.so`, `.dylib` or `scrollweave_ffi.dll` is included inside a
-platform-specific `py3-none-<platform>` wheel. The PyPI 0.9.7 release includes Linux,
+platform-specific `py3-none-<platform>` wheel. The PyPI 0.9.8 release includes Linux,
 Windows and macOS wheels plus a source distribution.
 
 At runtime, `scrollweave.api` provides `Image`, the option dataclasses, and
