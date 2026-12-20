@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "scrollweave"
-version = "0.9.5"
+version = "0.9.6"
 description = "Rust-core, zero third-party dependency Python screenshot stitching library"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,6 +33,7 @@ scrollweave = "scrollweave.__main__:main"
 
 [project.optional-dependencies]
 dev = ["ruff>=0.15", "mypy>=1.10", "build>=1.2", "twine>=5"]
+mask = ["torch>=1.13"]
 
 [tool.ruff]
 target-version = "py310"

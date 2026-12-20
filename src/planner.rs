@@ -1,5 +1,5 @@
-//! Verification and expected-repair planning. Planning reads only a compact
-//! snapshot of an existing layered result; it never touches input images.
+//! Verification and expected-repair planning. Planning works from a compact
+//! snapshot of an existing layered result and does not access input images.
 use crate::evidence::Evidence;
 use crate::layered::LayeredResult;
 use std::collections::BTreeMap;

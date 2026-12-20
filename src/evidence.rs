@@ -1,4 +1,5 @@
-//! Per-pixel independent position evidence. Duplicates are alternatives, never extra witnesses.
+//! Per-pixel independent position evidence. Duplicate observations at one
+//! position are alternatives and add no extra support.
 use crate::image::Image;
 use std::collections::BTreeMap;
 #[derive(Clone, Debug)]

@@ -1,8 +1,9 @@
 """Screen/document reconstruction from aligned screen observations.
 
-No source image or synthetic ground-truth coordinates enter this module.
-The `scroll_positions` argument comes from image-only motion estimation.
-NumPy+Pillow prototype; color pixels are copied from input without resampling.
+Reconstruction uses aligned viewport frames only, without a full-page source
+image or synthetic ground-truth coordinates. The `scroll_positions` argument
+comes from image-only motion estimation. This NumPy and Pillow prototype copies
+color pixels from the input without resampling.
 """
 from __future__ import annotations
 import numpy as np
@@ -24,12 +25,12 @@ class Reconstruction:
 from .geometry import infer_viewport
 
 def _moving_band_variance(frames: np.ndarray) -> tuple[int,int]:
-    """Find the *whole* moving viewport, including low-texture document rows.
+    """Find the whole moving viewport, including low-texture document rows.
 
     A longest high-variance raw run splits on paragraphs, blank lines and
     large solid illustrations. Smooth row-level evidence to connect adjacent
     content bands, then refine the endpoints on unsmoothed temporal variance.
-    No UI coordinates or document layout constants enter the inference.
+    The inference does not rely on UI coordinates or document layout constants.
     """
     row_var=frames.astype(np.float32).var(axis=0).mean(axis=(1,2))
     q80=float(np.percentile(row_var,80))
@@ -49,10 +50,10 @@ def _moving_band_variance(frames: np.ndarray) -> tuple[int,int]:
 
 
 def _moving_band(frames: np.ndarray) -> tuple[int,int]:
-    """Prefer screen-boundary evidence; fall back for borderless inputs.
+    """Prefer screen-boundary evidence and fall back for borderless inputs.
 
-    Unlike the variance-run heuristic, the boundary detector doesn't clip
-    document whitespace when only a few scroll views are available.
+    The boundary detector avoids clipping document whitespace when only a few
+    scroll views are available, where the variance-run heuristic can clip it.
     """
     band, _ = infer_viewport(frames)
     return band if band is not None else _moving_band_variance(frames)
@@ -61,14 +62,15 @@ def _moving_band(frames: np.ndarray) -> tuple[int,int]:
 def _auto_side_rail(frames: np.ndarray, top: int, bottom: int) -> np.ndarray:
     """Detect narrow, screen-edge-attached overlay rails by long vertical boundaries.
 
-    No fixed rail x coordinate; returns mask only when an unusually strong,
-    persistent vertical boundary is next to an image edge.
+    The rail x coordinate is not fixed; returns a mask only when a persistent
+    vertical boundary stands out against the local edge baseline next to an
+    image edge.
     """
     N,H,W,_=frames.shape
     result=np.zeros((N,H,W), bool)
     body=frames[:,top:bottom].astype(np.float32)
-    # Vectorized edge strength and row-persistence; the same evidence is
-    # reused for every candidate boundary rather than scanning RGB rows.
+    # Vectorized edge strength and row persistence are computed once and
+    # reused for every candidate boundary.
     edge_rows=np.mean(np.abs(np.diff(body,axis=2)),axis=3)  # N,viewport_height,W-1
     ed=edge_rows.mean(axis=1)
     persistent=(edge_rows>10).mean(axis=1)
@@ -83,9 +85,9 @@ def _auto_side_rail(frames: np.ndarray, top: int, bottom: int) -> np.ndarray:
             else:
                 search=np.arange(2,max(3,int(W*.06)))
             if not len(search): continue
-            # Search all candidate boundaries rather than accepting only the
-            # strongest gradient: colored UI edges can be stronger than the
-            # true *persistent* screen-rail boundary.
+            # Search all candidate boundaries because the strongest gradient
+            # alone can mislead: colored UI edges can be stronger than the
+            # true persistent screen-rail boundary.
             candidates=[]
             for x in search:
                 x=int(x)
@@ -113,7 +115,7 @@ def _learn_outliers(frames:np.ndarray, p:np.ndarray, top:int, bottom:int, tolera
     strong=np.zeros((N,H,W),np.uint8)
     cached_votes=np.zeros((N,H,W),np.uint8)
     # A third independent observation allows us to break ties. Compare
-    # exact decoded RGB, not gradient strength (which rewards UI borders).
+    # exact decoded RGB values; gradient strength would reward UI borders.
     for docy in range(dh):
         ids=np.flatnonzero((p<=docy)&(docy<p+page_h))
         if len(ids)==0: continue
@@ -126,7 +128,8 @@ def _learn_outliers(frames:np.ndarray, p:np.ndarray, top:int, bottom:int, tolera
         enough=vote.max(axis=0)>=1
         bad=enough[None,:]&(vote==0)
         for t, k in enumerate(ids): strong[k,sy[t],bad[t]]=255
-    # Same 5x5 open + 17x17 expand semantics, but O(HW), not O(HW*k*k).
+    # Same 5x5 open + 17x17 expand semantics, with O(HW) cost; the naive
+    # sliding window is O(HW*k*k).
     return np.stack([open_dilate(strong[k] > 0, 5, 17) for k in range(N)]), cached_votes
 
 
@@ -194,8 +197,8 @@ def reconstruct(frames:np.ndarray, scroll_positions:list[int]|np.ndarray,
             votes=cached_votes[ids,ys].astype(np.float32)
         score=votes*80
         if improve:
-            # Smooth *evidence*, not image pixels. This favors a coherent
-            # clean region over checkerboard source switching.
+            # Smooth evidence maps without changing image pixels. This favors a
+            # coherent clean region over checkerboard source switching.
             score=score+_local_vote(votes,r=5)*17
         for ii,(k,sy) in enumerate(zip(ids,ys)):
             score[ii]+= .008*min(sy,H-1-sy)

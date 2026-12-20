@@ -84,13 +84,13 @@ fn weighted_median(mut pairs: Vec<(i32, f64)>) -> i32 {
     }
     0
 }
-/// A connected core is initialized from verified edges; redundant edges then vote
-/// on positions by robust weighted medians. A single inconsistent cycle cannot
-/// silently drag all downstream nodes as in naive chain accumulation.
+/// A connected core is initialized from verified edges, then redundant edges vote
+/// on positions using robust weighted medians. This keeps one inconsistent cycle
+/// from silently dragging all downstream nodes as in naive chain accumulation.
 pub fn solve(n: usize, mut edges: Vec<Edge>) -> PoseGraph {
     // Capture order is a useful prior: neighboring frames are the least likely
     // to alias each other, so grow the initial spanning forest along the chain
-    // when those edges exist.  Long-range edges still vote after initialization
+    // when those edges exist. Long-range edges still vote after initialization
     // and are rejected when they disagree with the chain.
     edges.sort_by(|a, b| {
         let a_adjacent = a.b == a.a + 1;
@@ -141,7 +141,7 @@ pub fn solve(n: usize, mut edges: Vec<Edge>) -> PoseGraph {
         }
     }
     let components = component_count(n, &good);
-    // Only optimize edges that are consistent with seed; low-confidence outliers are excluded.
+    // Optimize only over edges consistent with the seed, excluding inconsistent outliers.
     for _ in 0..10 {
         let old = positions.clone();
         for (node, position) in positions.iter_mut().enumerate().take(n) {

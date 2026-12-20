@@ -1,5 +1,6 @@
 //! Layered reconstruction: document/screen evidence, adaptive UI
-//! appearance, rails, source selection, and uncertainty. Integer-aligned original RGB only.
+//! appearance, rails, source selection, and uncertainty. Output pixels are
+//! original RGB values aligned to integer positions.
 use crate::evidence::{self, AuditOptions, Evidence};
 use crate::feature::Feature;
 use crate::geometry::{self, GeometryMode};
@@ -76,9 +77,6 @@ pub struct LayeredResult {
 fn diff(a: [u8; 3], b: [u8; 3]) -> u8 {
     (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0)
 }
-fn rgb_at(f: &Image, x: usize, y: usize) -> [u8; 3] {
-    f.pixel(x, y)
-}
 fn integral_sum(mask: &[u32], w: usize, h: usize, r: usize) -> Vec<u32> {
     let stride = w + 1;
     let mut prefix = vec![0u64; (w + 1) * (h + 1)];
@@ -104,26 +102,58 @@ fn integral_sum(mask: &[u32], w: usize, h: usize, r: usize) -> Vec<u32> {
     }
     result
 }
+fn box_count(mask: &[u8], w: usize, h: usize, r: usize) -> Vec<u32> {
+    let stride = w + 1;
+    // The image limit caps total pixels well below u32::MAX, so a 32-bit
+    // integral image is both exact and half the memory traffic of u64.
+    let mut prefix = vec![0u32; stride * (h + 1)];
+    for y in 0..h {
+        let mut acc = 0u32;
+        let row = &mask[y * w..(y + 1) * w];
+        let prev = y * stride;
+        let next = (y + 1) * stride;
+        for x in 0..w {
+            acc += u32::from(row[x] > 0);
+            prefix[next + x + 1] = prefix[prev + x + 1] + acc;
+        }
+    }
+    let mut result = vec![0u32; w * h];
+    for y in 0..h {
+        let y0 = y.saturating_sub(r);
+        let y1 = (y + r + 1).min(h);
+        let top = y0 * stride;
+        let bottom = y1 * stride;
+        let row_out = y * w;
+        for x in 0..w {
+            let x0 = x.saturating_sub(r);
+            let x1 = (x + r + 1).min(w);
+            result[row_out + x] =
+                prefix[bottom + x1] + prefix[top + x0] - prefix[bottom + x0] - prefix[top + x1];
+        }
+    }
+    result
+}
 fn dilate(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
-    let nums: Vec<u32> = src.iter().map(|&a| u32::from(a > 0)).collect();
-    integral_sum(&nums, w, h, r)
+    box_count(src, w, h, r)
         .iter()
         .map(|&n| u8::from(n > 0))
         .collect()
 }
 fn erode(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
-    let nums: Vec<u32> = src.iter().map(|&a| u32::from(a > 0)).collect();
-    integral_sum(&nums, w, h, r)
-        .iter()
-        .enumerate()
-        .map(|(k, &n)| {
-            let x = k % w;
-            let y = k / w;
-            let count = (x + r + 1).min(w) - x.saturating_sub(r);
-            let rows = (y + r + 1).min(h) - y.saturating_sub(r);
-            u8::from(n as usize == count * rows)
-        })
-        .collect()
+    let counts = box_count(src, w, h, r);
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        let y0 = y.saturating_sub(r);
+        let y1 = (y + r + 1).min(h);
+        let rows = y1 - y0;
+        for x in 0..w {
+            let x0 = x.saturating_sub(r);
+            let x1 = (x + r + 1).min(w);
+            let cols = x1 - x0;
+            out[y * w + x] = u8::from(counts[y * w + x] as usize == cols * rows);
+        }
+    }
+    out
 }
 fn closing(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
     erode(&dilate(src, w, h, r), w, h, r)
@@ -259,44 +289,53 @@ fn infer_layers(
     let minp = *p.iter().min().unwrap_or(&0);
     let relative: Vec<i32> = p.iter().map(|v| v - minp).collect();
     let doc_h = relative.iter().copied().max().unwrap_or(0).max(0) as usize + bottom - top;
+    let mut observations = Vec::<(usize, usize)>::new();
+    let mut good = Vec::<u8>::new();
     for docy in 0..doc_h {
-        let observations: Vec<(usize, usize)> = relative
-            .iter()
-            .enumerate()
-            .filter_map(|(k, &v)| {
-                let sy = docy as i64 - v as i64 + top as i64;
-                if sy >= top as i64 && sy < bottom as i64 {
-                    Some((k, sy as usize))
-                } else {
-                    None
-                }
-            })
-            .collect();
+        observations.clear();
+        for (k, &v) in relative.iter().enumerate() {
+            let sy = docy as i64 - v as i64 + top as i64;
+            if sy >= top as i64 && sy < bottom as i64 {
+                observations.push((k, sy as usize))
+            }
+        }
         if observations.len() < 2 {
             continue;
         }
-        for x in 0..w {
-            let mut good = vec![0u8; observations.len()];
-            for a in 0..observations.len() {
-                for b in a + 1..observations.len() {
-                    if relative[observations[a].0] == relative[observations[b].0] {
-                        continue;
-                    }
-                    let ca = rgb_at(&images[observations[a].0], x, observations[a].1);
-                    let cb = rgb_at(&images[observations[b].0], x, observations[b].1);
-                    if diff(ca, cb) <= 4 {
-                        good[a] = good[a].saturating_add(1);
-                        good[b] = good[b].saturating_add(1)
+        let count = observations.len();
+        good.clear();
+        good.resize(count * w, 0);
+        for a in 0..count {
+            let (frame_a, sy_a) = observations[a];
+            let row_a = &images[frame_a].rgb[sy_a * w * 3..(sy_a + 1) * w * 3];
+            for (b, &(frame_b, sy_b)) in observations.iter().enumerate().skip(a + 1) {
+                if relative[frame_a] == relative[frame_b] {
+                    continue;
+                }
+                let row_b = &images[frame_b].rgb[sy_b * w * 3..(sy_b + 1) * w * 3];
+                let (before, after) = good.split_at_mut(b * w);
+                let hits_a = &mut before[a * w..(a + 1) * w];
+                let hits_b = &mut after[..w];
+                for x in 0..w {
+                    let pa = x * 3;
+                    if row_a[pa].abs_diff(row_b[pa]) <= 4
+                        && row_a[pa + 1].abs_diff(row_b[pa + 1]) <= 4
+                        && row_a[pa + 2].abs_diff(row_b[pa + 2]) <= 4
+                    {
+                        hits_a[x] = hits_a[x].saturating_add(1);
+                        hits_b[x] = hits_b[x].saturating_add(1);
                     }
                 }
             }
-            if !good.iter().any(|v| *v > 0) {
+        }
+        for x in 0..w {
+            if (0..count).all(|k| good[k * w + x] == 0) {
                 continue;
             }
-            for (a, &(frame, sy)) in observations.iter().enumerate() {
+            for (k, &(frame, sy)) in observations.iter().enumerate() {
                 let loc = frame * wh + sy * w + x;
                 tested[sy * w + x] += 1;
-                if good[a] > 0 {
+                if good[k * w + x] > 0 {
                     confirmed[loc] = 1
                 } else {
                     suspect[loc] = 1;
@@ -305,7 +344,9 @@ fn infer_layers(
             }
         }
     }
-    // Spatial support of a stationary screen-layer UI (not arbitrary differences).
+    // Spatial support for a stationary screen-layer UI, measured over a
+    // neighborhood: a region needs enough tested observations and a high
+    // disagreement rate.
     let bad_smooth = integral_sum(&bad, w, h, 5);
     let test_smooth = integral_sum(&tested, w, h, 5);
     let mut screen = vec![0u8; wh];
@@ -329,7 +370,7 @@ fn infer_layers(
             screen[k] |= graph[k]
         }
     }
-    // Persistent screen-space edges, one frame for each independent scroll position.
+    // Persistent screen-space edges, using one frame per distinct scroll position.
     let mut unique = BTreeSet::new();
     let mut indices = Vec::new();
     for (i, &pos) in relative.iter().enumerate() {
@@ -374,7 +415,7 @@ fn infer_layers(
             screen[k] |= stable[k]
         }
     }
-    // Dynamic coherent outliers: connected-area filter, false positives can be harmful.
+    // Filter dynamic coherent outliers by connected area; false positives can hurt.
     let mut dynamic = vec![0u8; n * wh];
     for i in 0..n {
         let v = &suspect[i * wh..(i + 1) * wh];
@@ -668,8 +709,8 @@ fn edge_clusters(flags: &[bool], lo: usize, hi: usize) -> Vec<(usize, usize)> {
     clusters
 }
 
-/// A low-contrast border can split the gradient response into two clusters
-/// (one for each side of the border). Merge clusters separated by a tiny gap.
+/// A low-contrast border can split the gradient response into two clusters,
+/// one for each side of the border. Merge clusters separated by a tiny gap.
 fn merged_clusters(flags: &[bool], lo: usize, hi: usize, gap: usize) -> Vec<(usize, usize)> {
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for (a, b) in edge_clusters(flags, lo, hi) {
@@ -705,7 +746,7 @@ fn band_texture_range(image: &Image, start: usize, end: usize, left: usize, righ
     total / (end - start) as f64
 }
 
-/// Find fixed page chrome from persistent full-width/height edges.
+/// Find fixed page chrome from persistent horizontal or vertical edges.
 ///
 /// A fixed header or footer leaves a full-width horizontal border; a fixed
 /// sidebar leaves a full-height vertical border. Content edges move with
@@ -831,11 +872,12 @@ pub fn infer_content_rect(images: &[Image]) -> Option<ContentRect> {
     let content_left = left_edge.unwrap_or(0);
     let content_right = right_edge.unwrap_or(width);
 
-    // A gradient or translucent header often has no full-width horizontal
-    // border at all.  The first row whose temporal variance leaves the chrome
-    // plateau is the exact content start; a stable prefix handles opaque chrome
-    // whose first content row happens to be blank.  A uniform blank margin is
-    // rejected by requiring visible texture in the content columns.
+    // A gradient or translucent header often lacks a full-width horizontal
+    // border. The first row whose temporal variance leaves the chrome
+    // plateau marks the content start; a stable prefix handles opaque chrome
+    // whose first content row happens to be blank. A uniform blank margin
+    // longer than 24 rows is rejected by requiring visible texture in the
+    // content columns.
     let stable_prefix = {
         let mut end = 0;
         while end < height && stable_rows[end] * 100 >= width * 90 {
@@ -879,7 +921,7 @@ pub fn infer_content_rect(images: &[Image]) -> Option<ContentRect> {
         })
         .collect();
 
-    // Header: use the bottom-most border cluster above the middle of the frame.
+    // Header: use the first border cluster above the middle of the frame.
     let top_edge = merged_clusters(&top_flags, 0, height, 2)
         .into_iter()
         .find(|(a, b)| b - a <= 8)
@@ -908,8 +950,8 @@ pub fn infer_content_rect(images: &[Image]) -> Option<ContentRect> {
         .map(|(a, b)| ((a + b).div_ceil(2)).max(1));
 
     // A glass or gradient header has almost no stable pixels: backdrop blur
-    // follows the content beneath it.  Estimate the header plateau from the
-    // median temporal variance of the candidate chrome band and jump at the
+    // follows the content beneath it. Estimate the header plateau from the
+    // median temporal variance of the candidate chrome band and pick the
     // first row that is far noisier than that plateau.
     let temporal = geometry::temporal_row_variance(images);
     let mut motion_end = 0;
@@ -1269,7 +1311,7 @@ pub fn reconstruct(
                 }
             }
         }
-        // Smooth vote evidence horizontally, never smooth output pixels.
+        // Smooth vote evidence horizontally. Output pixels are copied unchanged.
         let mut averages = vec![vec![0f32; w]; obs.len()];
         for k in 0..obs.len() {
             let row: Vec<u32> = rows[k].iter().map(|&a| a as u32).collect();

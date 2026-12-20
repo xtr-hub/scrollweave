@@ -1,5 +1,5 @@
 //! Optional binary UI/document Potts graph cut, downsampled screen coordinates.
-//! Explicitly experimental: this segmentation did not beat the temporal path in research.
+//! Experimental: this segmentation did not beat the temporal path in research.
 use crate::image::Image;
 use std::collections::VecDeque;
 #[derive(Clone, Copy)]
@@ -96,7 +96,8 @@ impl Dinic {
     }
 }
 /// `rate`: suspicious observations / testable observations at each screen pixel.
-/// `count`: number of independently testable evidence samples, not duplicated votes.
+/// `count`: number of independently testable evidence observations at each
+/// screen pixel, excluding duplicate votes.
 pub fn segment(rate: &[f32], count: &[u32], image: &Image, step: usize) -> Vec<u8> {
     let (w, h) = (image.width, image.height);
     let step = step.max(1);

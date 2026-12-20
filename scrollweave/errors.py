@@ -1,8 +1,8 @@
 """Public exception hierarchy for ScrollWeave.
 
-Exceptions deliberately inherit from the closest built-in category so existing
-``except ValueError`` / ``except OSError`` / ``except RuntimeError`` handlers keep
-working, while callers can opt into the more specific classes.
+Each exception also inherits from the matching built-in category (ValueError,
+OSError or RuntimeError), so existing handlers keep working while callers can
+catch the more specific classes.
 """
 
 from __future__ import annotations
@@ -21,11 +21,11 @@ class LimitError(ScrollWeaveError, ValueError):
 
 
 class UnsupportedError(ScrollWeaveError, ValueError):
-    """The requested operation or format is not supported."""
+    """Raised for an unsupported operation or format."""
 
 
 class UnsupportedFormatError(UnsupportedError):
-    """An image codec or output format is not supported."""
+    """Unsupported image codec or output format."""
 
 
 class ImageError(ScrollWeaveError):

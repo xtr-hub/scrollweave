@@ -21,8 +21,8 @@ def calibrate_full_width_mask(frames: np.ndarray, flat_mask:np.ndarray,
     broad=(row_fraction>=width_fraction).mean(axis=0)>=prevalence
     moving=frames.astype(np.float32).var(axis=0).mean(axis=(1,2))
     active=np.zeros(frames.shape[1],bool)
-    # Calibration addresses halo/bleed around detected viewport chrome,
-    # never an arbitrary full-width banner in the *middle* of the page.
+    # Calibration addresses halo/bleed around detected viewport chrome; a
+    # full-width banner in the middle of the page is left alone.
     edge_margin=max(12,min(36,int(round((bottom-top)*.04))))
     active[top:min(bottom,top+edge_margin)]=True
     active[max(top,bottom-edge_margin):bottom]=True
@@ -34,7 +34,7 @@ def calibrate_full_width_mask(frames: np.ndarray, flat_mask:np.ndarray,
         recurrent_fraction=recurrent.mean(axis=(0,2))
         active &= recurrent_fraction<.65
     reject=broad & active
-    # This calibration can only remove a globally full-width *prior* band;
+    # This calibration can only remove a globally full-width prior band;
     # any independent UI evidence remains intact.
     corrected[:,reject,:]=False
     return corrected,reject

@@ -1,7 +1,8 @@
 """Calibrated compositor plus independent evidence and active view planning.
 
-This stage intentionally does NOT claim a reconstruction accuracy gain; it
-provides better measured uncertainty and a useful next-observation decision.
+It adds independent-evidence uncertainty maps and, when requested, suggested
+next scroll views. The current reconstruction is returned unchanged; any
+accuracy change appears only after capturing the suggested views.
 """
 import numpy as np
 from .layered_calibrated import reconstruct_layered as _reconstruct

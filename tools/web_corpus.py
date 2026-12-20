@@ -1,13 +1,13 @@
 """Deterministic local web-page corpus for ScrollWeave browser smoke tests.
 
-The corpus is ordinary HTML/CSS rendered by a real headless Chrome.  It is not a
-collection of synthetic image crops: every page uses document flow, fixed chrome,
-gradients, text, images and tables, exactly like a scrolling capture from a browser.
+The corpus is ordinary HTML/CSS rendered by a real headless Chrome. Every page
+uses document flow, fixed chrome, gradients, text, images and tables, like a
+scrolling capture from a browser.
 
-The generator deliberately keeps the ground truth cheap and exact.  Chrome captures
-one full-page screenshot with the fixed chrome hidden; the scroll-frame capture hides
-nothing.  ``meta.json`` records the browser geometry so the evaluator can crop the
-truth to the content rectangle without guessing.
+The capture workflow keeps the ground truth cheap and exact. Chrome captures one
+full-page screenshot with the fixed chrome hidden; the scroll-frame capture keeps
+all chrome visible. ``manifest.json`` stores the planned page geometry, and the
+capture helper records measured DOM rectangles for cropping the truth.
 """
 
 from __future__ import annotations
@@ -298,7 +298,7 @@ def _content(rng: random.Random, spec: dict) -> str:
             _quote: rng.randint(120, 240),
             _details: rng.randint(160, 340),
         }.get(maker, 280)
-    # A final visible block makes sure the page does not end with an accidental
+    # Add a final visible block so the page does not end with an accidental
     # two-pixel sliver after the last scroll position.
     blocks.append(
         f'<section class="end"><h2>End notes</h2><p>{_paragraph(rng)}</p>'
@@ -350,7 +350,7 @@ def build_page(index: int) -> dict:
         'jitter': rng.choice([0, 0, 0.02, 0.04, 0.06]),
     }
     body_padding = f'{header_h}px {right_w}px {footer_h}px {left_w}px'
-    # The content rectangle in frame coordinates.  These values are re-measured
+    # The content rectangle in frame coordinates. These values are re-measured
     # from the real DOM by the capture helper before evaluation.
     expected = {
         'left': left_w,

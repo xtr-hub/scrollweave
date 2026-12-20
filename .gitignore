@@ -17,3 +17,5 @@ venv/
 htmlcov/
 *.rs.bk
 .DS_Store
+*.miora
+.workbuddy/

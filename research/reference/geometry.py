@@ -1,7 +1,8 @@
 """Viewport geometry from persistent full-width boundaries.
 
-No known UI coordinates, text extraction, or oracle scroll positions are used.
-The original variance-run locator is kept as a fallback on unframed content.
+The detector does not use known UI coordinates, text extraction, or oracle
+scroll positions. The original variance-run locator is kept as a fallback on
+unframed content.
 """
 from __future__ import annotations
 import numpy as np
@@ -15,7 +16,8 @@ def stable_boundary_band(frames: np.ndarray, *, min_fraction: float = 0.35):
     must be motion-stable on the side facing the screen exterior, and enclose
     a region with measurable temporal change.
 
-    Returns (top,bottom) with exclusive bottom, or None when unsupported.
+    Returns the top and bottom bounds with an exclusive bottom, or None when
+    unsupported.
     """
     frames = np.asarray(frames, dtype=np.uint8)
     if frames.ndim != 4 or frames.shape[-1] != 3 or len(frames) < 2:
@@ -32,7 +34,7 @@ def stable_boundary_band(frames: np.ndarray, *, min_fraction: float = 0.35):
     if len(candidates) < 2:
         return None
     temporal = np.var(frames.astype(np.float32),axis=0).mean(axis=(1,2))
-    # Bracket with stationary UI on outer side. Do NOT require the document
+    # Bracket with stationary UI on outer side. Do not require the document
     # immediately inside to be text-rich: it may start/end with white space.
     candidates_top=[]; candidates_bottom=[]
     q = max(5,int(round(h*.015)))
@@ -77,9 +79,10 @@ def stable_boundary_band(frames: np.ndarray, *, min_fraction: float = 0.35):
 def activity_envelope(frames: np.ndarray):
     """Fallback for borderless documents: bridge large internal white gaps.
 
-    Uses sufficiently sustained temporal activity across the *whole* viewport,
-    not just the longest contiguous text-rich interval. A brief animated UI
-    region can still make this uncertain, so clients should inspect mode.
+    Uses sufficiently sustained temporal activity across the whole viewport,
+    including regions outside the longest contiguous text-rich interval. A brief
+    animated UI region can still make this uncertain, so clients should inspect
+    mode.
     """
     frames=np.asarray(frames,dtype=np.uint8)
     if frames.ndim!=4 or len(frames)<2:

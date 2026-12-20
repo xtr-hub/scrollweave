@@ -1,7 +1,8 @@
-"""ScrollWeave: zero third-party dependencies Python API + Rust native core."""
+"""Python API and Rust native core for scrolling screenshot stitching."""
 
 from .api import (
     AlignOptions,
+    AssembleTuning,
     BasicResult,
     Diagnostics,
     Evidence,
@@ -37,9 +38,10 @@ from .errors import (
     UnsupportedFormatError,
 )
 
-__version__ = '0.9.5'
+__version__ = '0.9.6'
 __all__ = [
     'AlignOptions',
+    'AssembleTuning',
     'BasicResult',
     'Diagnostics',
     'Evidence',

@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXPECTED_VERSION = '0.9.5'
+EXPECTED_VERSION = '0.9.6'
 
 
 class SmokeFailure(RuntimeError):
@@ -47,12 +47,15 @@ def main(argv=None):
         sys.path.insert(0, str(ROOT))
 
     from scrollweave import (
+        AlignOptions,
         GeometryMode,
         Image,
         LayeredOptions,
+        PriorMasks,
         Viewport,
         __version__,
         compose,
+        stitch_basic,
         stitch_layered,
     )
     from scrollweave._binding import _load
@@ -62,7 +65,7 @@ def main(argv=None):
 
     native = _load()
     abi = native.sw_api_version()
-    check(abi == 5, 'native ABI is v5', str(abi))
+    check(abi == 7, 'native ABI is v7', str(abi))
     check(hasattr(native, 'sw_layered_reconstruct_rgbs'), 'layered FFI symbol present')
     check(hasattr(native, 'sw_layered_detect_content'), 'content-region FFI symbol present')
     check(hasattr(native, 'sw_layered_plan'), 'planner FFI symbol present')
@@ -99,6 +102,21 @@ def main(argv=None):
         'explicit viewport geometry mode',
         str(result.geometry_mode),
     )
+
+    mask_first = bytes([255]) * (120 * 90) + bytes([0]) * (120 * 60)
+    clean = stitch_basic(
+        frames,
+        positions=[0, 90, 180],
+        viewport=Viewport(0, 150),
+        options=AlignOptions(auto_trim=False),
+        ui_masks=PriorMasks(120, 150, (mask_first, bytes(120 * 150), bytes(120 * 150))),
+    )
+    expected_clean = Image(
+        120,
+        330,
+        bytes([255]) * (120 * 90 * 3) + truth.rgb[120 * 90 * 3 :],
+    )
+    check(clean.image.rgb == expected_clean.rgb, 'clean UI mask blanks masked area')
 
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

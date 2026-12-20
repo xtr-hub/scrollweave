@@ -1,7 +1,7 @@
 """Spatially coherent agreement evidence, estimated from the screenshots alone.
 
 All operations take place on aligned document coordinates; the actual
-pixel values are never blurred or resampled for output.
+pixel values are not blurred or resampled for output.
 """
 from __future__ import annotations
 import numpy as np
@@ -33,7 +33,7 @@ def agreement_fields(frames:np.ndarray, p:np.ndarray, top:int, bottom:int,
                      tolerance:int=3, neighborhood:int=17) -> np.ndarray:
     """For each screenshot pixel, count agreeing pixels in other aligned views.
 
-    Pairwise comparisons use **all** overlapping views, without rectangular
+    Pairwise comparisons use all overlapping views, without rectangular
     feature blocks. Local spatial averaging is applied to evidence only.
     """
     n,h,w,c=frames.shape

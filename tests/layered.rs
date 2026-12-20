@@ -1,4 +1,4 @@
-//! Native-only integration tests. Run with `cargo test` on a machine with Rust installed.
+//! Native-only integration tests. Run with `cargo test`.
 use scrollweave::{plan, reconstruct_layered as reconstruct, Image};
 use scrollweave::{Goal, PlannerOptions};
 use scrollweave::{LayeredOptions, Segmentation};
@@ -59,7 +59,8 @@ fn completely_corrupted_third_view_loses_to_consensus() {
         ..Default::default()
     };
     let result = reconstruct(&frames, &[0, 50, 100], &cfg).unwrap();
-    // No visibility available at 0..49, so we deliberately DO NOT assert unsupported recovery.
+    // Visibility is unavailable for document rows 0..49, so the test does not
+    // assert recovery there.
     assert_eq!(result.image.width, 60);
     assert_eq!(result.image.height, 210);
     assert!(result.evidence.unverified.iter().any(|&v| v != 0));

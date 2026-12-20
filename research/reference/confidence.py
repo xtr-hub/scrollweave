@@ -1,8 +1,9 @@
 """Evidence-based quality layer, independent of any ground truth.
 
 A confident pixel must have agreement from independently shifted viewports.
-If two observations disagree and no third provides a witness, mark UNKNOWN.
-This reports what the images can prove; it does not hallucinate pixels.
+When observations disagree and no third provides a witness, the pixel remains
+unresolved, either ambiguous or unverified. The result reports what the images
+support.
 """
 import numpy as np
 

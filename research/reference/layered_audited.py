@@ -1,7 +1,8 @@
 """Independent-evidence auditing layered on the calibrated compositor.
 
-The existing source selector is intentionally unchanged, so this stage does
-not claim to eliminate dynamic UI; callers get explicit uncertainty instead.
+The source selector is unchanged, so dynamic UI can remain in the output. This
+stage adds explicit uncertainty maps from independent-evidence auditing to the
+debug output.
 """
 from .layered_calibrated import reconstruct_layered as _calibrated
 from .evidence import audit_sources

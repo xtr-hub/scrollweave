@@ -1,5 +1,5 @@
-//! Minimal pure Rust PNG decoder/encoder (8-bit noninterlaced standard PNG), BMP24 and PPM P6.
-//! No external libraries or Cargo crates; unsupported PNG variants are rejected explicitly.
+//! Minimal pure-Rust PNG decoder and encoder for 8-bit noninterlaced standard PNG, BMP24 and PPM P6.
+//! Built with the Rust standard library and no external crates. Unsupported PNG variants return an error.
 use crate::image::{err, err_kind, ErrorKind, Image, SwError, SwResult};
 use std::collections::HashMap;
 use std::fs;

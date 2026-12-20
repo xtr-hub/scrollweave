@@ -1,5 +1,6 @@
-//! Stable C ABI for the stdlib-only Python ctypes client.
-//! All heap allocations crossing the boundary are owned and freed by Rust.
+//! Stable C ABI for the Python ctypes client, with no external Cargo dependencies.
+//! Rust owns and frees every heap allocation that crosses the boundary.
+use scrollweave_core::assemble::AssembleTuning;
 use scrollweave_core::image::{ErrorKind, SwError, SwResult};
 use scrollweave_core::{
     compose, read_image, stitch_basic, write_image, BasicOptions, ComposeOptions, Image, Layout,
@@ -35,16 +36,206 @@ impl Default for SwRgbOwned {
 }
 #[repr(C)]
 pub struct SwStitchConfig {
-    pub level: u8,
+    pub level: u8, // reserved; basic uses robust matching
     pub auto_trim: u8,
     pub diagnostics: u8,
-    pub reserved: u8, // level is reserved; basic uses robust matching
+    pub reserved: u8,
     pub viewport_top: i32,
     pub viewport_bottom: i32,
     pub known_positions: *const i32, // [x0,y0,x1,y1,...] or NULL
     pub min_overlap: f64,
     pub min_match_score: f64,
+    /// Optional general assembler tuning; NULL selects defaults.
+    pub tuning: *const SwAssembleTuning,
+    /// Optional per-frame occlusion masks (n * width * height bytes). Non-zero
+    /// bytes are excluded from clean compositing when present.
+    pub ui_masks: *const SwMaskRef,
+    /// Match all frame pairs so input order does not matter when estimating
+    /// positions. Zero keeps the faster adjacent only matching.
+    pub unordered: u8,
+    /// Copy each output pixel from the frame where it is most central and skip
+    /// cross frame voting so fixed UI stays whole.
+    pub place_only: u8,
+    /// Crop bands that look the same in every frame before stitching.
+    pub crop_ui: u8,
 }
+#[repr(C)]
+pub struct SwAssembleTuning {
+    pub keypoint_cells: usize,
+    pub keypoints_per_cell: usize,
+    pub corner_contrast: i32,
+    pub corner_min_points: usize,
+    pub keypoint_min_side: usize,
+    pub descriptor_min_similarity: f32,
+    pub vote_bin: i32,
+    pub vote_min_support: usize,
+    pub max_overlap_candidates: usize,
+    pub verify_fraction_scale: f64,
+    pub verify_fraction_floor: f64,
+    pub verify_fraction_ceiling: f64,
+    pub verify_min_side: usize,
+    pub verify_sampling_area: f64,
+    pub verify_min_samples: usize,
+    pub pixel_close_delta: i32,
+    pub informed_gradient_delta: i32,
+    pub informed_close_delta: i32,
+    pub smooth_max_mae: f64,
+    pub smooth_min_correlation: f64,
+    pub smooth_min_std: f64,
+    pub informed_quorum_cap: usize,
+    pub informed_quorum_fraction: f64,
+    pub informed_quorum_area_fraction: f64,
+    pub informed_quorum_floor: usize,
+    pub informed_close_fraction: f64,
+    pub informed_max_mae: f64,
+    pub textured_max_mae: f64,
+    pub textured_close_fraction: f64,
+    pub similarity_close_weight: f64,
+    pub similarity_correlation_weight: f64,
+    pub similarity_mae_weight: f64,
+    pub similarity_mae_scale: f64,
+    pub overlap_confidence_scale: f64,
+    pub overlap_confidence_base: f64,
+    pub overlap_confidence_gain: f64,
+    pub overlap_score_bonus: f64,
+    pub informed_min_fraction: f64,
+    pub adjacency_min_fraction: f64,
+    pub adjacency_coarse_divisions: f64,
+    pub adjacency_fine_divisions: f64,
+    pub adjacency_top_candidates: usize,
+    pub adjacency_overlap_penalty: f64,
+    pub adjacency_shift_tiebreak: f64,
+    pub adjacency_refine_radius: i32,
+    pub adjacency_max_cost: f64,
+    pub adjacency_cost_span: f64,
+    pub adjacency_uniqueness_distance_fraction: f64,
+    pub adjacency_uniqueness_min_distance: i32,
+    pub adjacency_uniqueness_base: f64,
+    pub adjacency_uniqueness_gain: f64,
+    pub adjacency_uniqueness_margin_scale: f64,
+    pub adjacency_uniqueness_same_shift: f64,
+    pub edge_confidence_floor: f64,
+    pub edge_confidence_gain: f64,
+    pub edge_confidence_length_floor: f64,
+    pub edge_confidence_length_gain: f64,
+    pub edge_confidence_cap: f64,
+    pub edge_score_cost_weight: f64,
+    pub edge_score_cost_scale: f64,
+    pub edge_score_length_weight: f64,
+    pub profile_gap_weight: f64,
+    pub profile_seam_weight: f64,
+    pub profile_activity_scale: f64,
+    pub blank_seam_evidence: f64,
+    pub profile_base_gap_weight: f64,
+    pub profile_base_curvature_weight: f64,
+    pub profile_cost_baseline: f64,
+    pub profile_boundary_weight: f64,
+    pub profile_strip_weight: f64,
+    pub profile_strip_color_scale: f64,
+    pub profile_strip_width: usize,
+    pub min_edge_samples: usize,
+    pub min_edge_confidence: f32,
+    pub overlap_edge_priority_bonus: f32,
+    pub edge_consistency_tolerance: i32,
+    pub edge_refine_iterations: usize,
+    pub solver_swap_limit: usize,
+    pub solver_restarts: usize,
+    pub solver_residual_one_weight: f64,
+    pub layout_coverage_weight: f64,
+    pub layout_conflict_weight: f64,
+    pub layout_compactness_weight: f64,
+    pub uniform_agreement_threshold: f64,
+}
+
+fn tuning_from_ffi(raw: &SwAssembleTuning) -> AssembleTuning {
+    AssembleTuning {
+        keypoint_cells: raw.keypoint_cells,
+        keypoints_per_cell: raw.keypoints_per_cell,
+        corner_contrast: raw.corner_contrast,
+        corner_min_points: raw.corner_min_points,
+        keypoint_min_side: raw.keypoint_min_side,
+        descriptor_min_similarity: raw.descriptor_min_similarity,
+        vote_bin: raw.vote_bin,
+        vote_min_support: raw.vote_min_support,
+        max_overlap_candidates: raw.max_overlap_candidates,
+        verify_fraction_scale: raw.verify_fraction_scale,
+        verify_fraction_floor: raw.verify_fraction_floor,
+        verify_fraction_ceiling: raw.verify_fraction_ceiling,
+        verify_min_side: raw.verify_min_side,
+        verify_sampling_area: raw.verify_sampling_area,
+        verify_min_samples: raw.verify_min_samples,
+        pixel_close_delta: raw.pixel_close_delta,
+        informed_gradient_delta: raw.informed_gradient_delta,
+        informed_close_delta: raw.informed_close_delta,
+        smooth_max_mae: raw.smooth_max_mae,
+        smooth_min_correlation: raw.smooth_min_correlation,
+        smooth_min_std: raw.smooth_min_std,
+        informed_quorum_cap: raw.informed_quorum_cap,
+        informed_quorum_fraction: raw.informed_quorum_fraction,
+        informed_quorum_area_fraction: raw.informed_quorum_area_fraction,
+        informed_quorum_floor: raw.informed_quorum_floor,
+        informed_close_fraction: raw.informed_close_fraction,
+        informed_max_mae: raw.informed_max_mae,
+        textured_max_mae: raw.textured_max_mae,
+        textured_close_fraction: raw.textured_close_fraction,
+        similarity_close_weight: raw.similarity_close_weight,
+        similarity_correlation_weight: raw.similarity_correlation_weight,
+        similarity_mae_weight: raw.similarity_mae_weight,
+        similarity_mae_scale: raw.similarity_mae_scale,
+        overlap_confidence_scale: raw.overlap_confidence_scale,
+        overlap_confidence_base: raw.overlap_confidence_base,
+        overlap_confidence_gain: raw.overlap_confidence_gain,
+        overlap_score_bonus: raw.overlap_score_bonus,
+        informed_min_fraction: raw.informed_min_fraction,
+        adjacency_min_fraction: raw.adjacency_min_fraction,
+        adjacency_coarse_divisions: raw.adjacency_coarse_divisions,
+        adjacency_fine_divisions: raw.adjacency_fine_divisions,
+        adjacency_top_candidates: raw.adjacency_top_candidates,
+        adjacency_overlap_penalty: raw.adjacency_overlap_penalty,
+        adjacency_shift_tiebreak: raw.adjacency_shift_tiebreak,
+        adjacency_refine_radius: raw.adjacency_refine_radius,
+        adjacency_max_cost: raw.adjacency_max_cost,
+        adjacency_cost_span: raw.adjacency_cost_span,
+        adjacency_uniqueness_distance_fraction: raw.adjacency_uniqueness_distance_fraction,
+        adjacency_uniqueness_min_distance: raw.adjacency_uniqueness_min_distance,
+        adjacency_uniqueness_base: raw.adjacency_uniqueness_base,
+        adjacency_uniqueness_gain: raw.adjacency_uniqueness_gain,
+        adjacency_uniqueness_margin_scale: raw.adjacency_uniqueness_margin_scale,
+        adjacency_uniqueness_same_shift: raw.adjacency_uniqueness_same_shift,
+        edge_confidence_floor: raw.edge_confidence_floor,
+        edge_confidence_gain: raw.edge_confidence_gain,
+        edge_confidence_length_floor: raw.edge_confidence_length_floor,
+        edge_confidence_length_gain: raw.edge_confidence_length_gain,
+        edge_confidence_cap: raw.edge_confidence_cap,
+        edge_score_cost_weight: raw.edge_score_cost_weight,
+        edge_score_cost_scale: raw.edge_score_cost_scale,
+        edge_score_length_weight: raw.edge_score_length_weight,
+        profile_gap_weight: raw.profile_gap_weight,
+        profile_seam_weight: raw.profile_seam_weight,
+        profile_activity_scale: raw.profile_activity_scale,
+        blank_seam_evidence: raw.blank_seam_evidence,
+        profile_base_gap_weight: raw.profile_base_gap_weight,
+        profile_base_curvature_weight: raw.profile_base_curvature_weight,
+        profile_cost_baseline: raw.profile_cost_baseline,
+        profile_boundary_weight: raw.profile_boundary_weight,
+        profile_strip_weight: raw.profile_strip_weight,
+        profile_strip_color_scale: raw.profile_strip_color_scale,
+        profile_strip_width: raw.profile_strip_width,
+        min_edge_samples: raw.min_edge_samples,
+        min_edge_confidence: raw.min_edge_confidence,
+        overlap_edge_priority_bonus: raw.overlap_edge_priority_bonus,
+        edge_consistency_tolerance: raw.edge_consistency_tolerance,
+        edge_refine_iterations: raw.edge_refine_iterations,
+        solver_swap_limit: raw.solver_swap_limit,
+        solver_restarts: raw.solver_restarts,
+        solver_residual_one_weight: raw.solver_residual_one_weight,
+        layout_coverage_weight: raw.layout_coverage_weight,
+        layout_conflict_weight: raw.layout_conflict_weight,
+        layout_compactness_weight: raw.layout_compactness_weight,
+        uniform_agreement_threshold: raw.uniform_agreement_threshold,
+    }
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct SwStats {
@@ -55,6 +246,8 @@ pub struct SwStats {
     pub graph_residual: f64,
     pub independent_support_ratio: f64,
     pub unknown_ratio: f64,
+    /// Overall trust score in 0..1 averaged over all output pixels.
+    pub confidence: f64,
 }
 #[repr(C)]
 pub struct SwStitchResponse {
@@ -182,7 +375,7 @@ unsafe fn input_images(ptr: *const SwRgbRef, n: usize) -> SwResult<Vec<Image>> {
 
 #[no_mangle]
 pub extern "C" fn sw_api_version() -> u32 {
-    5
+    7
 }
 
 #[no_mangle]
@@ -312,8 +505,16 @@ pub unsafe extern "C" fn sw_stitch_rgbs(
         let mut options = BasicOptions {
             auto_trim: cfg.auto_trim != 0,
             diagnostics: cfg.diagnostics != 0,
+            unordered: cfg.unordered != 0,
+            place_only: cfg.place_only != 0,
+            crop_ui: cfg.crop_ui != 0,
             min_overlap: cfg.min_overlap,
             min_match_score: cfg.min_match_score,
+            assemble: if cfg.tuning.is_null() {
+                AssembleTuning::default()
+            } else {
+                tuning_from_ffi(&*cfg.tuning)
+            },
             ..BasicOptions::default()
         };
         if cfg.viewport_top >= 0 || cfg.viewport_bottom >= 0 {
@@ -325,6 +526,24 @@ pub unsafe extern "C" fn sw_stitch_rgbs(
         if !cfg.known_positions.is_null() {
             let pairs = std::slice::from_raw_parts(cfg.known_positions, n * 2);
             options.known_positions = Some(pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect());
+        }
+        if !cfg.ui_masks.is_null() {
+            let reference = &*cfg.ui_masks;
+            let expected: usize = images.iter().map(|image| image.width * image.height).sum();
+            if reference.data.is_null() || reference.len != expected {
+                return Err(SwError::input(
+                    "ui_masks must supply width*height bytes per frame",
+                ));
+            }
+            let raw = std::slice::from_raw_parts(reference.data, reference.len);
+            let mut frames = Vec::with_capacity(images.len());
+            let mut offset = 0usize;
+            for image in &images {
+                let length = image.width * image.height;
+                frames.push(raw[offset..offset + length].to_vec());
+                offset += length;
+            }
+            options.occlusion_masks = Some(frames);
         }
         let result = stitch_basic(&images, &options)?;
         let mut positions = Vec::<i32>::with_capacity(n * 2);
@@ -343,8 +562,9 @@ pub unsafe extern "C" fn sw_stitch_rgbs(
             SwRgbOwned::default(),
             SwRgbOwned::default(),
         );
-        let mut independent_support_ratio = 0.0;
-        let mut unknown_ratio = 0.0;
+        let mut independent_support_ratio = result.reliability.support_fraction;
+        let mut unknown_ratio = result.reliability.unobserved_fraction;
+        let confidence_score = result.reliability.confidence;
         if let Some(d) = result.diagnostics {
             coverage = owned(d.coverage);
             confidence = owned(d.confidence);
@@ -369,6 +589,7 @@ pub unsafe extern "C" fn sw_stitch_rgbs(
                 graph_residual: result.graph_residual,
                 independent_support_ratio,
                 unknown_ratio,
+                confidence: confidence_score,
             },
         };
         Ok(())
@@ -694,7 +915,7 @@ unsafe fn mask_arg(value: &SwMaskRef, expected: usize) -> SwResult<Option<Vec<u8
 /// # Safety
 /// The caller must pass valid pointers with the documented ownership/lifetime.
 ///
-/// Detect persistent fixed chrome without estimating scroll positions.  A
+/// Detect persistent fixed chrome without estimating scroll positions. A
 /// `left < 0` result means no rectangular content region was found.
 pub unsafe extern "C" fn sw_layered_detect_content(
     inputs: *const SwRgbRef,

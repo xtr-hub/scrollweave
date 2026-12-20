@@ -1,7 +1,8 @@
-"""PEP 517 wheel/sdist builder using *only* the Python standard library.
+"""PEP 517 wheel and sdist builder based on the Python standard library.
 
-Build requirement: the Rust compiler and Cargo executable (toolchain, not runtime
-package dependencies). No setuptools, maturin or PyO3 required.
+Building a wheel requires a Rust toolchain with Cargo; the sdist packages the
+source tree without compiling. The builder needs only Python's standard library
+and writes both archives directly with zipfile and tarfile.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DIST = 'scrollweave'
-VERSION = '0.9.5'
+VERSION = '0.9.6'
 
 
 def _platform():
@@ -44,6 +45,8 @@ def _metadata():
         'Project-URL: Repository, https://github.com/xtr-hub/scrollweave\n'
         'Project-URL: Documentation, https://github.com/xtr-hub/scrollweave/blob/main/docs/ARCHITECTURE.md\n'
         'Keywords: screenshot,stitching,scrolling,rust,computer-vision\n'
+        'Provides-Extra: mask\n'
+        'Requires-Dist: torch>=1.13; extra == "mask"\n'
         'Classifier: Development Status :: 4 - Beta\n'
         'Classifier: Intended Audience :: Developers\n'
         'Classifier: License :: OSI Approved :: MIT License\n'
@@ -136,7 +139,7 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
             record.append(f'{path},sha256={digest},{len(data)}')
 
         for f in sorted((ROOT / 'scrollweave').iterdir()):
-            if f.is_file() and (f.suffix == '.py' or f.name == 'py.typed'):
+            if f.is_file() and (f.suffix in ('.py', '.pt') or f.name == 'py.typed'):
                 add(f'scrollweave/{f.name}', f.read_bytes())
         add('scrollweave/_native/' + _libname(), dylib.read_bytes())
         info = _dist_info()

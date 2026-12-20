@@ -92,8 +92,8 @@ fn dense_score(
     if overlap < min_overlap {
         return None;
     }
-    // Feature gradients are intentionally zero on the outermost feature row and
-    // column.  Comparing those synthetic zeros makes an exact lower-overlap
+    // Feature extraction leaves gradients at zero on the outermost feature row
+    // and column. Comparing those synthetic zeros makes an exact lower-overlap
     // match look worse than a shifted high-overlap alias, so trim one border.
     let inner_startx = (startx + 1).min(endx);
     let inner_endx = (endx - 1).max(inner_startx);
@@ -116,8 +116,8 @@ fn dense_score(
             let ea = a.edge[pa] as f64;
             let eb = b.edge[pb] as f64;
             let activity_weight = (0.2 + ((ea + eb) / 130.).min(1.0)) * rowweight;
-            // absolute differences on gradients are light tolerant. The capped gray residual
-            // suppresses giant popup edges rather than allowing them to dominate NCC.
+            // Absolute gradient differences are fairly tolerant of lighting. The
+            // capped gray residual limits the influence of giant popup edges.
             let ed = (ea - eb).abs();
             let gd = (a.gray[pa] as f64 - b.gray[pb] as f64).abs();
             let cost = 0.72 * (ed / 115.).min(1.0) + 0.28 * (gd / 100.).min(1.0);
@@ -133,8 +133,8 @@ fn dense_score(
     }
     let similarity = sim / cnt;
     let inlier = reliable / cnt;
-    // A small overlap tie-breaker must not outvote a near-exact pixel match:
-    // repeated cards can otherwise win with more overlap but visible drift.
+    // Keep the overlap tie-breaker small so it cannot outvote a near-exact pixel
+    // match: repeated cards can otherwise win with more overlap but visible drift.
     let score = 0.65 * similarity + 0.35 * inlier - 0.01 * (1. - overlap);
     Some((score, overlap))
 }
@@ -160,10 +160,10 @@ fn downsample_gray(feature: &Feature, factor: usize) -> (usize, usize, Vec<f32>)
 
 /// Coarse photometric candidates, independent of gradient structure.
 ///
-/// Row projections and gradient NCC can be blind in blank or flat regions: the
-/// correct offset may have zero row correlation but an exact pixel match.  A
-/// small downsampled gray search keeps those offsets in the candidate set;
-/// full-resolution dense scoring still decides the winner.
+/// Row projections and gradient NCC can miss blank or flat regions, where the
+/// correct offset may have zero row correlation even though the pixels match
+/// exactly. A small downsampled gray search keeps those offsets in the candidate
+/// set, and full-resolution dense scoring still decides the winner.
 fn coarse_gray_candidates(a: &Feature, b: &Feature, min_overlap: f64) -> Vec<(i32, i32)> {
     if a.width != b.width || a.height != b.height {
         return vec![];
@@ -241,8 +241,8 @@ fn row_signatures(feature: &Feature, samples: usize) -> Vec<Vec<f32>> {
 
 /// Search full-resolution vertical offsets using sparse row fingerprints.
 ///
-/// This remains sensitive in blank or low-gradient bands where a row-projection
-/// correlation can be exactly zero; it also avoids the six-pixel quantization of
+/// This stays sensitive in blank or low-gradient bands where row-projection
+/// correlation can be exactly zero. It also avoids the six-pixel quantization of
 /// the downsampled luma search.
 fn coarse_row_signature_candidates(a: &Feature, b: &Feature, min_overlap: f64) -> Vec<(i32, i32)> {
     if a.width != b.width || a.height != b.height || a.width < 24 || a.height < 32 {
@@ -356,7 +356,7 @@ fn coarse_ncc_candidates(
             if overlap < min_overlap {
                 continue;
             }
-            // Ignore the top part of the overlap: that is usually fixed chrome.
+            // The top part of the overlap is usually fixed chrome, so skip it.
             let skip = ((end - start) as f64 * 0.12) as i32;
             let start = start + skip;
             if end <= start + 2 {
@@ -456,7 +456,7 @@ fn coarse_ncc_candidates(
         .collect()
 }
 
-/// B's top-left coordinate relative to A; same-size, unrotated images.
+/// B's top-left coordinate relative to A for same-size, unrotated images.
 pub fn match_pair(
     a: &Feature,
     b: &Feature,
@@ -487,8 +487,9 @@ pub fn match_pair(
     } else {
         vec![0]
     };
-    // Candidate generation is 1-D; verify at most a few 2-D hypotheses.
-    // Refining every shift at full resolution would be O(pairs * shifts * pixels).
+    // Coarse candidate generation keeps the number of 2-D dense-score checks
+    // small. Refining every shift at full resolution would be
+    // O(pairs * shifts * pixels).
     let mut coarse = Vec::<Match>::new();
     for (xx, yy) in coarse_ncc_candidates(a, b, activity, allow_horizontal, min_overlap)
         .into_iter()
@@ -546,7 +547,8 @@ pub fn match_pair(
         }
     }
     let result = best?;
-    // Pixel-level integer refinement around best. Output never needs interpolation.
+    // Integer pixel refinement around the best match. Output coordinates stay
+    // integral, so no interpolation is needed.
     let mut refined = result.clone();
     for dy in result.dy - 1..=result.dy + 1 {
         for dx in result.dx - 1..=result.dx + 1 {

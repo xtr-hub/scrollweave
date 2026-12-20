@@ -1,7 +1,8 @@
 """Repair-oriented view planning layered on the planned compositor.
 
-No claims of improved current-image accuracy: this stage is a research
-planner, and real quality improvements must be measured after a held-out view.
+The planner suggests additional views and returns the current reconstruction
+unchanged. Quality changes appear only after capturing a held-out view and
+measuring it.
 """
 import numpy as np
 from .layered_planned import reconstruct_layered as _planned

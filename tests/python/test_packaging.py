@@ -35,14 +35,16 @@ class PackagingTests(unittest.TestCase):
             'cli': version('crates/scrollweave-cli/Cargo.toml'),
             'pyproject': version('pyproject.toml'),
         }
-        self.assertEqual(set(versions.values()), {'0.9.5'}, versions)
+        self.assertEqual(set(versions.values()), {'0.9.6'}, versions)
 
     def test_can_prepare_metadata(self):
         with tempfile.TemporaryDirectory() as d:
             folder = backend.prepare_metadata_for_build_wheel(d)
             metadata = (Path(d) / folder / 'METADATA').read_text(encoding='utf-8')
             self.assertIn('Name: scrollweave', metadata)
-            self.assertIn('Version: 0.9.5', metadata)
+            self.assertIn('Version: 0.9.6', metadata)
+            self.assertIn('Provides-Extra: mask', metadata)
+            self.assertIn('torch>=1.13; extra == "mask"', metadata)
 
     def test_can_build_source_distribution(self):
         with tempfile.TemporaryDirectory() as d:
@@ -54,6 +56,8 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue(any(s.endswith('/crates/scrollweave-ffi/src/lib.rs') for s in names))
             self.assertTrue(any(s.endswith('/crates/scrollweave-cli/src/main.rs') for s in names))
             self.assertTrue(any(s.endswith('/scrollweave/api.py') for s in names))
+            self.assertTrue(any(s.endswith('/scrollweave/mask_model.py') for s in names))
+            self.assertTrue(any(s.endswith('/scrollweave/mask_model.pt') for s in names))
             self.assertTrue(any(s.endswith('/scrollweave/py.typed') for s in names))
             self.assertTrue(any(s.endswith('/pyproject.toml') for s in names))
 
@@ -76,6 +80,8 @@ class PackagingTests(unittest.TestCase):
             with zipfile.ZipFile(Path(d) / name) as wheel:
                 names = wheel.namelist()
         self.assertIn('scrollweave/py.typed', names)
+        self.assertIn('scrollweave/mask_model.py', names)
+        self.assertIn('scrollweave/mask_model.pt', names)
         self.assertTrue(any(name.endswith('/licenses/LICENSE') for name in names), names)
         self.assertTrue(any(name.startswith('scrollweave/_native/') for name in names), names)
 

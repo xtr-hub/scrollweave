@@ -1,8 +1,8 @@
-"""Active scroll observation planning from *existing* reconstruction evidence.
+"""Active scroll observation planning from existing reconstruction evidence.
 
-Ranks future scroll positions without inspecting their future pixels or any
-hidden true document. This is a planning/diagnostic capability, NOT a promise
-that a new frame at the nominated position will reveal hidden content.
+Ranks future scroll positions without inspecting future pixels or any hidden
+true document. This is a planning and diagnostic capability; a new frame at
+the nominated position may still leave part of the page hidden.
 """
 from dataclasses import dataclass
 import numpy as np
@@ -22,12 +22,12 @@ def plan_views(
     count=1, minimum_separation=48, conflict_weight=0.5,
     outside_weight=1.5
 ):
-    """Suggest offsets maximizing expected *independently verifiable* coverage.
+    """Suggest offsets that maximize expected independently verifiable coverage.
 
-    The score is expectation based on masks/evidence, not future measured gain.
-    If a screen-space UI risk map is supplied, the corresponding projected
-    document pixels are downweighted. A score for an existing scroll offset is
-    zero: a repeat of that position cannot provide independent evidence.
+    The score estimates expected gain from masks and evidence; future gain is not
+    measured. If a screen-space UI risk map is supplied, the corresponding
+    projected document pixels are downweighted. A score for an existing scroll
+    offset is zero: a repeat of that position cannot provide independent evidence.
 
     Input/output candidate positions use the same absolute scroll coordinate
     system as `positions`; internally the minimum observed offset is origin.
@@ -93,8 +93,8 @@ def plan_views(
 def screen_risk_from_masks(frame_masks, *, independent_offsets=None):
     """Screen-coordinate empirical UI frequency, avoiding duplicate bias.
 
-    Only mask observations enter this estimate; no hidden source document or
-    future observation is consulted. It may underestimate unseen transient UI.
+    The estimate uses only mask observations; hidden source documents and future
+    observations are not consulted. It may underestimate unseen transient UI.
     """
     masks = np.asarray(frame_masks, dtype=np.float32)
     if masks.ndim != 3:

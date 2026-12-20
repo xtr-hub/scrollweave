@@ -2,7 +2,8 @@
 
 A CPU-only reference implementation uses scipy.sparse.csgraph.maximum_flow.
 The graph represents a contiguous screen-space UI vs document segmentation,
-with contrast-dependent Potts regularization. No machine learning / ground truth.
+with contrast-dependent Potts regularization. It uses no machine learning or
+ground truth.
 """
 import numpy as np
 from scipy import ndimage as ndi
@@ -12,7 +13,7 @@ from scipy.sparse.csgraph import maximum_flow, breadth_first_order
 def segment(rate: np.ndarray, witness_count: np.ndarray, rgb: np.ndarray, *, step=3,
             data_strength=120, boundary_strength=20, ui_prior=0.47):
     H,W=rate.shape
-    # Note: using strided samples, not interpolation of source pixels
+    # Use strided samples without interpolating source pixels.
     rr=ndi.uniform_filter(rate.astype(np.float32),size=5)[::step,::step]
     support=ndi.uniform_filter(witness_count.astype(np.float32),size=5)[::step,::step]
     sample=rgb[::step,::step].astype(np.float32)

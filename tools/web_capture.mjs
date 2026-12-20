@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-/* Headless-Chrome capture helper for tools/web_smoke.py.
+/* Headless Chrome capture helper for tools/web_smoke.py.
  *
- * This intentionally uses only Node built-ins.  It drives Chrome over the
- * DevTools Protocol, so no Playwright/Puppeteer/npm install is required.
+ * Uses only Node built-ins and drives Chrome over the DevTools Protocol.
  *
  * Job file: { root: "...", pages: [{ id, html | url, viewport:[w,h],
  *            step_fraction, jitter, wait_ms?, max_height? }] }
@@ -122,9 +121,10 @@ function makeScrolls(scrollHeight, vh, fraction, jitter, seed) {
   const max = Math.max(0, Math.round(scrollHeight - vh));
   if (max <= 0) return [0];
   const minStep = Math.max(48, Math.round(vh * 0.28));
-  // Keep a usable amount of overlap at the final capture too.  Fixed chrome can
-  // reduce the content band below the viewport height, so cap the step at 48%
-  // of the viewport instead of forcing one huge jump to the page bottom.
+  // Keep a usable amount of overlap on the final capture too. Fixed chrome can
+  // shrink the content band below the viewport height, so cap the step at 48%
+  // of the viewport; the last jump to the page bottom then stays at most that
+  // size.
   const maxStep = Math.max(minStep, Math.round(vh * 0.48));
   const step = Math.max(minStep, Math.min(maxStep, Math.round(vh * fraction)));
   const ys = [0];
@@ -142,8 +142,8 @@ function makeScrolls(scrollHeight, vh, fraction, jitter, seed) {
     throw new Error(`page needs more than 64 frames; raise the scroll step or page height limit`);
   }
   if (ys[ys.length - 1] !== max) {
-    // Append the final position; replacing the previous frame would create one
-    // large gap at the page bottom and destroy overlap there.
+    // Append the final position. Replacing the previous frame would leave a
+    // large gap at the page bottom and lose the overlap there.
     ys.push(max);
   }
   return [...new Set(ys)].sort((a, b) => a - b);
@@ -277,8 +277,9 @@ async function main() {
       await navigateWithRetry(send, sessionId, url);
       await waitForReady(send, sessionId);
       if (generic) {
-        // Reduce temporal noise in pages that CSS-animate banners, carousels or
-        // caret-like widgets.  JavaScript timers can still update content.
+        // Freeze CSS animations and transitions on pages with animated banners,
+        // carousels or caret-like widgets. JavaScript timers can still update
+        // content.
         await evaluate(send, sessionId, `(() => {
           const style = document.createElement('style');
           style.textContent = '*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}';
@@ -330,9 +331,9 @@ async function main() {
         await screenshot(send, sessionId, framePath);
         frames.push({ file: `capture/frame_${String(k).padStart(3, '0')}.png`, requested: y, actual });
       }
-      // Ground truth: fixed chrome is hidden (visibility preserves layout), then
-      // one full-page capture.  The viewport geometry and scroll positions stay
-      // exactly the same as in the frame captures.
+      // Ground truth: hide fixed chrome with visibility:hidden (layout stays the
+      // same), then take one full-page capture. Viewport metrics and scale match
+      // the frame captures, so the full-page image shares their document coordinates.
       await evaluate(send, sessionId, `(() => {
         (window.__swChrome || []).forEach(el => el.style.visibility = 'hidden');
         window.scrollTo(0, 0);
@@ -363,7 +364,7 @@ async function main() {
       writeFileSync(join(captureDir, 'capture.json'), JSON.stringify(capture, null, 2));
       process.stderr.write(`[capture] ${i + 1}/${total} ${page.id} frames=${frames.length} h=${info.scrollHeight}\n`);
       } catch (error) {
-        // One bad URL must not discard the rest of a crawl.
+        // Keep going after a failed page so one bad URL doesn't abort the crawl.
         writeFileSync(
           join(captureDir, 'error.json'),
           JSON.stringify({ error: String(error), stack: error.stack || null }, null, 2),

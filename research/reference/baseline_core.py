@@ -1,8 +1,9 @@
 """Screen/document reconstruction from aligned screen observations.
 
-No source image or synthetic ground-truth coordinates enter this module.
-The `scroll_positions` argument comes from image-only motion estimation.
-NumPy+Pillow prototype; color pixels are copied from input without resampling.
+Reconstruction uses aligned viewport frames only, without a full-page source
+image or synthetic ground-truth coordinates. The `scroll_positions` argument
+comes from image-only motion estimation. This NumPy and Pillow prototype copies
+color pixels from the input without resampling.
 """
 from __future__ import annotations
 import numpy as np
@@ -32,8 +33,9 @@ def _moving_band(frames: np.ndarray) -> tuple[int,int]:
 def _auto_side_rail(frames: np.ndarray, top: int, bottom: int) -> np.ndarray:
     """Detect narrow, screen-edge-attached overlay rails by long vertical boundaries.
 
-    No fixed rail x coordinate; returns mask only when an unusually strong,
-    persistent vertical boundary is next to an image edge.
+    The rail x coordinate is not fixed; returns a mask only when a persistent
+    vertical boundary stands out against the median edge gradient next to an
+    image edge.
     """
     N,H,W,_=frames.shape
     result=np.zeros((N,H,W), bool)
@@ -52,7 +54,7 @@ def _auto_side_rail(frames: np.ndarray, top: int, bottom: int) -> np.ndarray:
             if not len(search): continue
             j=int(search[np.argmax(v[search-1])]); peak=float(v[j-1])
             if peak < max(15.,2.25*median): continue
-            # Confirm edge persists across rows, not a few bright artifacts.
+            # Confirm the edge persists across rows so a few bright artifacts do not pass.
             rowdiff=np.mean(np.abs(body[k,:,j]-body[k,:,j-1]),axis=1)
             if np.mean(rowdiff>10) < .52:continue
             if side=='right': result[k,top:bottom,j:]=True
@@ -66,7 +68,7 @@ def _learn_outliers(frames:np.ndarray, p:np.ndarray, top:int, bottom:int, tolera
     dh=int(p.max()+page_h)
     strong=np.zeros((N,H,W),np.uint8)
     # A third independent observation allows us to break ties. Compare
-    # exact decoded RGB, not gradient strength (which rewards UI borders).
+    # exact decoded RGB values; gradient strength would reward UI borders.
     for docy in range(dh):
         ids=np.flatnonzero((p<=docy)&(docy<p+page_h))
         if len(ids)<3: continue
@@ -142,8 +144,8 @@ def reconstruct(frames:np.ndarray, scroll_positions:list[int]|np.ndarray,
         votes=same.sum(axis=1).astype(np.float32)-1
         score=votes*80
         if improve:
-            # Smooth *evidence*, not image pixels. This favors a coherent
-            # clean region over checkerboard source switching.
+            # Smooth evidence maps without changing image pixels. This favors a
+            # coherent clean region over checkerboard source switching.
             score=score+_local_vote(votes,r=5)*17
         for ii,(k,sy) in enumerate(zip(ids,ys)):
             score[ii]+= .008*min(sy,H-1-sy)

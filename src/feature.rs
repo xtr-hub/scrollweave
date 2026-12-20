@@ -57,8 +57,8 @@ impl Feature {
         }
     }
 }
-/// Average variation at the SAME screen coordinate, across multiple observations.
-/// Naturally discounts stationary chrome while retaining moving document structure.
+/// Average variation at the same screen coordinate across multiple observations.
+/// This discounts stationary chrome while keeping moving document structure.
 pub fn screen_activity(frames: &[Feature]) -> Vec<f64> {
     if frames.is_empty() {
         return vec![];
@@ -82,7 +82,8 @@ pub fn screen_activity(frames: &[Feature]) -> Vec<f64> {
         let mean = if n == 0 { 0.0 } else { diff / n as f64 };
         *value = (mean / 18.0).clamp(0.07, 1.0)
     }
-    // A small continuous smoothing kernel avoids treating every pixel-row as unrelated.
+    // Blend neighboring rows with a small kernel so activity changes smoothly
+    // from row to row.
     let old = activity.clone();
     for y in 2..h.saturating_sub(2) {
         activity[y] =

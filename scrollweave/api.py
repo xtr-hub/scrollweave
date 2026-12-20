@@ -1,18 +1,16 @@
-"""Domain-oriented Python API for the ScrollWeave native engine.
+"""Python API for the ScrollWeave native engine.
 
-The public surface is intentionally small:
-
-* ``stitch_basic``    - legacy 2D alignment/compositing pipeline
-* ``stitch_layered``  - vertical layered reconstruction
-* ``plan_views``      - verification/repair planning over a layered result
-* ``compose``         - layout without alignment
-
-Advanced algorithm knobs live in option dataclasses, not in the operation
-signatures. A result contains only the page plus nested evidence/diagnostics.
+stitch_basic aligns and composites frames at 2D positions. stitch_layered
+reconstructs a vertically scrolling page. plan_views suggests verification or
+repair views for a layered result, and compose lays images out without
+alignment. Tuning options live in the dataclasses; each result carries the
+output page, positions and the pipeline's evidence or graph statistics.
+Diagnostics are present only when diagnostics=True.
 """
 
 from __future__ import annotations
 
+import math
 from array import array
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -44,7 +42,7 @@ class Goal(str, Enum):
 
 @dataclass(frozen=True, slots=True)
 class Image:
-    """Owned RGB888 frame: width x height x 3 bytes, no NumPy required."""
+    """RGB888 frame that owns its pixel bytes: width * height * 3 bytes."""
 
     width: int
     height: int
@@ -77,7 +75,7 @@ class Image:
 
 @dataclass(frozen=True, slots=True)
 class Viewport:
-    """Content region in source-frame coordinates; ``bottom/right`` are exclusive."""
+    """Content region in source-frame coordinates. bottom and right are exclusive."""
 
     top: int
     bottom: int
@@ -110,7 +108,7 @@ class Viewport:
 
 @dataclass(frozen=True, slots=True)
 class PriorMasks:
-    """Per-frame UI priors, one W*H byte mask per frame."""
+    """Per-frame UI priors, one width * height byte mask per frame."""
 
     width: int
     height: int
@@ -133,20 +131,467 @@ class PriorMasks:
 
 
 @dataclass(frozen=True, slots=True)
+class AssembleTuning:
+    """Decision thresholds and cost weights for the general piece assembler.
+
+    ``stitch_basic`` uses these values when frames differ in size or when the
+    uniform scrolling path cannot align them. Defaults reproduce the built-in
+    behaviour; override individual fields to tune matching for a scene.
+    """
+
+    keypoint_cells: int = 8
+    keypoints_per_cell: int = 4
+    corner_contrast: int = 16
+    corner_min_points: int = 9
+    keypoint_min_side: int = 12
+    descriptor_min_similarity: float = 0.84
+    vote_bin: int = 3
+    vote_min_support: int = 3
+    max_overlap_candidates: int = 5
+    verify_fraction_scale: float = 0.25
+    verify_fraction_floor: float = 0.02
+    verify_fraction_ceiling: float = 0.20
+    verify_min_side: int = 8
+    verify_sampling_area: float = 4096.0
+    verify_min_samples: int = 16
+    pixel_close_delta: int = 18
+    informed_gradient_delta: int = 5
+    informed_close_delta: int = 24
+    smooth_max_mae: float = 4.0
+    smooth_min_correlation: float = 0.96
+    smooth_min_std: float = 0.02
+    informed_quorum_cap: int = 32
+    informed_quorum_fraction: float = 0.5
+    informed_quorum_area_fraction: float = 0.02
+    informed_quorum_floor: int = 8
+    informed_close_fraction: float = 0.60
+    informed_max_mae: float = 20.0
+    textured_max_mae: float = 14.0
+    textured_close_fraction: float = 0.50
+    similarity_close_weight: float = 0.45
+    similarity_correlation_weight: float = 0.35
+    similarity_mae_weight: float = 0.20
+    similarity_mae_scale: float = 64.0
+    overlap_confidence_scale: float = 0.5
+    overlap_confidence_base: float = 0.65
+    overlap_confidence_gain: float = 0.35
+    overlap_score_bonus: float = 0.05
+    informed_min_fraction: float = 0.10
+    adjacency_min_fraction: float = 0.50
+    adjacency_coarse_divisions: float = 48.0
+    adjacency_fine_divisions: float = 512.0
+    adjacency_top_candidates: int = 6
+    adjacency_overlap_penalty: float = 2.0
+    adjacency_shift_tiebreak: float = 0.05
+    adjacency_refine_radius: int = 1
+    adjacency_max_cost: float = 1.42
+    adjacency_cost_span: float = 0.72
+    adjacency_uniqueness_distance_fraction: float = 0.2
+    adjacency_uniqueness_min_distance: int = 4
+    adjacency_uniqueness_base: float = 0.55
+    adjacency_uniqueness_gain: float = 0.45
+    adjacency_uniqueness_margin_scale: float = 0.25
+    adjacency_uniqueness_same_shift: float = 0.90
+    edge_confidence_floor: float = 0.12
+    edge_confidence_gain: float = 0.68
+    edge_confidence_length_floor: float = 0.72
+    edge_confidence_length_gain: float = 0.28
+    edge_confidence_cap: float = 0.82
+    edge_score_cost_weight: float = 0.70
+    edge_score_cost_scale: float = 2.5
+    edge_score_length_weight: float = 0.30
+    profile_gap_weight: float = 0.0
+    profile_seam_weight: float = 1.0
+    profile_activity_scale: float = 2.0
+    blank_seam_evidence: float = 0.20
+    profile_base_gap_weight: float = 0.5
+    profile_base_curvature_weight: float = 0.5
+    profile_cost_baseline: float = 9.0
+    profile_boundary_weight: float = 1.0
+    profile_strip_weight: float = 0.0
+    profile_strip_color_scale: float = 64.0
+    profile_strip_width: int = 2
+    min_edge_samples: int = 4
+    min_edge_confidence: float = 0.02
+    overlap_edge_priority_bonus: float = 0.30
+    edge_consistency_tolerance: int = 1
+    edge_refine_iterations: int = 6
+    solver_swap_limit: int = 64
+    solver_restarts: int = 6
+    solver_residual_one_weight: float = 0.30
+    layout_coverage_weight: float = 1.0
+    layout_conflict_weight: float = 8.0
+    layout_compactness_weight: float = 1.0
+    uniform_agreement_threshold: float = 0.98
+
+    def __post_init__(self):
+        if not math.isfinite(self.descriptor_min_similarity) or self.descriptor_min_similarity < 0:
+            raise InvalidArgumentError(
+                'descriptor_min_similarity must be a finite non-negative number'
+            )
+        if not math.isfinite(self.verify_fraction_scale) or self.verify_fraction_scale < 0:
+            raise InvalidArgumentError('verify_fraction_scale must be a finite non-negative number')
+        if not math.isfinite(self.verify_fraction_floor) or self.verify_fraction_floor < 0:
+            raise InvalidArgumentError('verify_fraction_floor must be a finite non-negative number')
+        if not math.isfinite(self.verify_fraction_ceiling) or self.verify_fraction_ceiling < 0:
+            raise InvalidArgumentError(
+                'verify_fraction_ceiling must be a finite non-negative number'
+            )
+        if not math.isfinite(self.verify_sampling_area) or self.verify_sampling_area < 0:
+            raise InvalidArgumentError('verify_sampling_area must be a finite non-negative number')
+        if not math.isfinite(self.smooth_max_mae) or self.smooth_max_mae < 0:
+            raise InvalidArgumentError('smooth_max_mae must be a finite non-negative number')
+        if not math.isfinite(self.smooth_min_correlation) or self.smooth_min_correlation < 0:
+            raise InvalidArgumentError(
+                'smooth_min_correlation must be a finite non-negative number'
+            )
+        if not math.isfinite(self.smooth_min_std) or self.smooth_min_std < 0:
+            raise InvalidArgumentError('smooth_min_std must be a finite non-negative number')
+        if not math.isfinite(self.informed_quorum_fraction) or self.informed_quorum_fraction < 0:
+            raise InvalidArgumentError(
+                'informed_quorum_fraction must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.informed_quorum_area_fraction)
+            or self.informed_quorum_area_fraction < 0
+        ):
+            raise InvalidArgumentError(
+                'informed_quorum_area_fraction must be a finite non-negative number'
+            )
+        if not math.isfinite(self.informed_close_fraction) or self.informed_close_fraction < 0:
+            raise InvalidArgumentError(
+                'informed_close_fraction must be a finite non-negative number'
+            )
+        if not math.isfinite(self.informed_max_mae) or self.informed_max_mae < 0:
+            raise InvalidArgumentError('informed_max_mae must be a finite non-negative number')
+        if not math.isfinite(self.textured_max_mae) or self.textured_max_mae < 0:
+            raise InvalidArgumentError('textured_max_mae must be a finite non-negative number')
+        if not math.isfinite(self.textured_close_fraction) or self.textured_close_fraction < 0:
+            raise InvalidArgumentError(
+                'textured_close_fraction must be a finite non-negative number'
+            )
+        if not math.isfinite(self.similarity_close_weight) or self.similarity_close_weight < 0:
+            raise InvalidArgumentError(
+                'similarity_close_weight must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.similarity_correlation_weight)
+            or self.similarity_correlation_weight < 0
+        ):
+            raise InvalidArgumentError(
+                'similarity_correlation_weight must be a finite non-negative number'
+            )
+        if not math.isfinite(self.similarity_mae_weight) or self.similarity_mae_weight < 0:
+            raise InvalidArgumentError('similarity_mae_weight must be a finite non-negative number')
+        if not math.isfinite(self.similarity_mae_scale) or self.similarity_mae_scale < 0:
+            raise InvalidArgumentError('similarity_mae_scale must be a finite non-negative number')
+        if not math.isfinite(self.overlap_confidence_scale) or self.overlap_confidence_scale < 0:
+            raise InvalidArgumentError(
+                'overlap_confidence_scale must be a finite non-negative number'
+            )
+        if not math.isfinite(self.overlap_confidence_base) or self.overlap_confidence_base < 0:
+            raise InvalidArgumentError(
+                'overlap_confidence_base must be a finite non-negative number'
+            )
+        if not math.isfinite(self.overlap_confidence_gain) or self.overlap_confidence_gain < 0:
+            raise InvalidArgumentError(
+                'overlap_confidence_gain must be a finite non-negative number'
+            )
+        if not math.isfinite(self.overlap_score_bonus) or self.overlap_score_bonus < 0:
+            raise InvalidArgumentError('overlap_score_bonus must be a finite non-negative number')
+        if not math.isfinite(self.adjacency_min_fraction) or self.adjacency_min_fraction < 0:
+            raise InvalidArgumentError(
+                'adjacency_min_fraction must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.adjacency_coarse_divisions)
+            or self.adjacency_coarse_divisions < 0
+        ):
+            raise InvalidArgumentError(
+                'adjacency_coarse_divisions must be a finite non-negative number'
+            )
+        if not math.isfinite(self.adjacency_fine_divisions) or self.adjacency_fine_divisions < 0:
+            raise InvalidArgumentError(
+                'adjacency_fine_divisions must be a finite non-negative number'
+            )
+        if not math.isfinite(self.adjacency_overlap_penalty) or self.adjacency_overlap_penalty < 0:
+            raise InvalidArgumentError(
+                'adjacency_overlap_penalty must be a finite non-negative number'
+            )
+        if not math.isfinite(self.adjacency_shift_tiebreak) or self.adjacency_shift_tiebreak < 0:
+            raise InvalidArgumentError(
+                'adjacency_shift_tiebreak must be a finite non-negative number'
+            )
+        if not math.isfinite(self.adjacency_max_cost) or self.adjacency_max_cost < 0:
+            raise InvalidArgumentError('adjacency_max_cost must be a finite non-negative number')
+        if not math.isfinite(self.adjacency_cost_span) or self.adjacency_cost_span < 0:
+            raise InvalidArgumentError('adjacency_cost_span must be a finite non-negative number')
+        if (
+            not math.isfinite(self.adjacency_uniqueness_distance_fraction)
+            or self.adjacency_uniqueness_distance_fraction < 0
+        ):
+            raise InvalidArgumentError(
+                'adjacency_uniqueness_distance_fraction must be a finite non-negative number'
+            )
+        if not math.isfinite(self.adjacency_uniqueness_base) or self.adjacency_uniqueness_base < 0:
+            raise InvalidArgumentError(
+                'adjacency_uniqueness_base must be a finite non-negative number'
+            )
+        if not math.isfinite(self.adjacency_uniqueness_gain) or self.adjacency_uniqueness_gain < 0:
+            raise InvalidArgumentError(
+                'adjacency_uniqueness_gain must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.adjacency_uniqueness_margin_scale)
+            or self.adjacency_uniqueness_margin_scale < 0
+        ):
+            raise InvalidArgumentError(
+                'adjacency_uniqueness_margin_scale must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.adjacency_uniqueness_same_shift)
+            or self.adjacency_uniqueness_same_shift < 0
+        ):
+            raise InvalidArgumentError(
+                'adjacency_uniqueness_same_shift must be a finite non-negative number'
+            )
+        if not math.isfinite(self.edge_confidence_floor) or self.edge_confidence_floor < 0:
+            raise InvalidArgumentError('edge_confidence_floor must be a finite non-negative number')
+        if not math.isfinite(self.edge_confidence_gain) or self.edge_confidence_gain < 0:
+            raise InvalidArgumentError('edge_confidence_gain must be a finite non-negative number')
+        if (
+            not math.isfinite(self.edge_confidence_length_floor)
+            or self.edge_confidence_length_floor < 0
+        ):
+            raise InvalidArgumentError(
+                'edge_confidence_length_floor must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.edge_confidence_length_gain)
+            or self.edge_confidence_length_gain < 0
+        ):
+            raise InvalidArgumentError(
+                'edge_confidence_length_gain must be a finite non-negative number'
+            )
+        if not math.isfinite(self.edge_confidence_cap) or self.edge_confidence_cap < 0:
+            raise InvalidArgumentError('edge_confidence_cap must be a finite non-negative number')
+        if not math.isfinite(self.edge_score_cost_weight) or self.edge_score_cost_weight < 0:
+            raise InvalidArgumentError(
+                'edge_score_cost_weight must be a finite non-negative number'
+            )
+        if not math.isfinite(self.edge_score_cost_scale) or self.edge_score_cost_scale < 0:
+            raise InvalidArgumentError('edge_score_cost_scale must be a finite non-negative number')
+        if not math.isfinite(self.edge_score_length_weight) or self.edge_score_length_weight < 0:
+            raise InvalidArgumentError(
+                'edge_score_length_weight must be a finite non-negative number'
+            )
+        if not math.isfinite(self.profile_gap_weight) or self.profile_gap_weight < 0:
+            raise InvalidArgumentError('profile_gap_weight must be a finite non-negative number')
+        if not math.isfinite(self.profile_seam_weight) or self.profile_seam_weight < 0:
+            raise InvalidArgumentError('profile_seam_weight must be a finite non-negative number')
+        if not math.isfinite(self.profile_base_gap_weight) or self.profile_base_gap_weight < 0:
+            raise InvalidArgumentError(
+                'profile_base_gap_weight must be a finite non-negative number'
+            )
+        if (
+            not math.isfinite(self.profile_base_curvature_weight)
+            or self.profile_base_curvature_weight < 0
+        ):
+            raise InvalidArgumentError(
+                'profile_base_curvature_weight must be a finite non-negative number'
+            )
+        if not math.isfinite(self.profile_cost_baseline) or self.profile_cost_baseline < 0:
+            raise InvalidArgumentError('profile_cost_baseline must be a finite non-negative number')
+        if not math.isfinite(self.profile_boundary_weight) or self.profile_boundary_weight < 0:
+            raise InvalidArgumentError(
+                'profile_boundary_weight must be a finite non-negative number'
+            )
+        if not math.isfinite(self.profile_strip_weight) or self.profile_strip_weight < 0:
+            raise InvalidArgumentError('profile_strip_weight must be a finite non-negative number')
+        if not math.isfinite(self.profile_strip_color_scale) or self.profile_strip_color_scale < 0:
+            raise InvalidArgumentError(
+                'profile_strip_color_scale must be a finite non-negative number'
+            )
+        if not math.isfinite(self.min_edge_confidence) or self.min_edge_confidence < 0:
+            raise InvalidArgumentError('min_edge_confidence must be a finite non-negative number')
+        if (
+            not math.isfinite(self.overlap_edge_priority_bonus)
+            or self.overlap_edge_priority_bonus < 0
+        ):
+            raise InvalidArgumentError(
+                'overlap_edge_priority_bonus must be a finite non-negative number'
+            )
+        if self.keypoint_cells < 1:
+            raise InvalidArgumentError('keypoint_cells must be at least 1')
+        if self.keypoints_per_cell < 1:
+            raise InvalidArgumentError('keypoints_per_cell must be at least 1')
+        if self.corner_min_points < 1:
+            raise InvalidArgumentError('corner_min_points must be at least 1')
+        if self.keypoint_min_side < 1:
+            raise InvalidArgumentError('keypoint_min_side must be at least 1')
+        if self.vote_min_support < 1:
+            raise InvalidArgumentError('vote_min_support must be at least 1')
+        if self.max_overlap_candidates < 1:
+            raise InvalidArgumentError('max_overlap_candidates must be at least 1')
+        if self.verify_min_side < 1:
+            raise InvalidArgumentError('verify_min_side must be at least 1')
+        if self.verify_min_samples < 1:
+            raise InvalidArgumentError('verify_min_samples must be at least 1')
+        if self.informed_quorum_cap < 1:
+            raise InvalidArgumentError('informed_quorum_cap must be at least 1')
+        if self.informed_quorum_floor < 1:
+            raise InvalidArgumentError('informed_quorum_floor must be at least 1')
+        if self.adjacency_top_candidates < 1:
+            raise InvalidArgumentError('adjacency_top_candidates must be at least 1')
+        if self.profile_strip_width < 1:
+            raise InvalidArgumentError('profile_strip_width must be at least 1')
+        if self.min_edge_samples < 1:
+            raise InvalidArgumentError('min_edge_samples must be at least 1')
+        if self.blank_seam_evidence > 1:
+            raise InvalidArgumentError('blank_seam_evidence must be in [0, 1]')
+        if self.solver_restarts < 1:
+            raise InvalidArgumentError('solver_restarts must be at least 1')
+        if self.solver_residual_one_weight > 1:
+            raise InvalidArgumentError('solver_residual_one_weight must be in [0, 1]')
+        if self.uniform_agreement_threshold > 1:
+            raise InvalidArgumentError('uniform_agreement_threshold must be in [0, 1]')
+        if self.edge_refine_iterations < 1:
+            raise InvalidArgumentError('edge_refine_iterations must be at least 1')
+        if self.vote_bin < 1:
+            raise InvalidArgumentError('vote_bin must be at least 1')
+        if self.pixel_close_delta < 1:
+            raise InvalidArgumentError('pixel_close_delta must be at least 1')
+        if self.informed_gradient_delta < 1:
+            raise InvalidArgumentError('informed_gradient_delta must be at least 1')
+        if self.informed_close_delta < 1:
+            raise InvalidArgumentError('informed_close_delta must be at least 1')
+        if self.informed_min_fraction > 1:
+            raise InvalidArgumentError('informed_min_fraction must be in [0, 1]')
+        if self.corner_contrast < 0:
+            raise InvalidArgumentError('corner_contrast must be non-negative')
+        if self.adjacency_refine_radius < 0:
+            raise InvalidArgumentError('adjacency_refine_radius must be non-negative')
+        if self.edge_consistency_tolerance < 0:
+            raise InvalidArgumentError('edge_consistency_tolerance must be non-negative')
+        if self.adjacency_uniqueness_min_distance < 0:
+            raise InvalidArgumentError('adjacency_uniqueness_min_distance must be non-negative')
+        if not 0 <= self.smooth_min_correlation <= 1:
+            raise InvalidArgumentError('smooth_min_correlation must be in [0, 1]')
+        if not 0 <= self.informed_close_fraction <= 1:
+            raise InvalidArgumentError('informed_close_fraction must be in [0, 1]')
+        if not 0 <= self.textured_close_fraction <= 1:
+            raise InvalidArgumentError('textured_close_fraction must be in [0, 1]')
+        if not 0 <= self.overlap_confidence_base <= 1:
+            raise InvalidArgumentError('overlap_confidence_base must be in [0, 1]')
+        if not 0 <= self.overlap_confidence_gain <= 1:
+            raise InvalidArgumentError('overlap_confidence_gain must be in [0, 1]')
+        if not 0 <= self.overlap_score_bonus <= 1:
+            raise InvalidArgumentError('overlap_score_bonus must be in [0, 1]')
+        if not 0 <= self.adjacency_uniqueness_base <= 1:
+            raise InvalidArgumentError('adjacency_uniqueness_base must be in [0, 1]')
+        if not 0 <= self.adjacency_uniqueness_gain <= 1:
+            raise InvalidArgumentError('adjacency_uniqueness_gain must be in [0, 1]')
+        if not 0 <= self.adjacency_uniqueness_same_shift <= 1:
+            raise InvalidArgumentError('adjacency_uniqueness_same_shift must be in [0, 1]')
+        if not 0 <= self.edge_confidence_floor <= 1:
+            raise InvalidArgumentError('edge_confidence_floor must be in [0, 1]')
+        if not 0 <= self.edge_confidence_gain <= 1:
+            raise InvalidArgumentError('edge_confidence_gain must be in [0, 1]')
+        if not 0 <= self.edge_confidence_length_floor <= 1:
+            raise InvalidArgumentError('edge_confidence_length_floor must be in [0, 1]')
+        if not 0 <= self.edge_confidence_length_gain <= 1:
+            raise InvalidArgumentError('edge_confidence_length_gain must be in [0, 1]')
+        if not 0 <= self.edge_confidence_cap <= 1:
+            raise InvalidArgumentError('edge_confidence_cap must be in [0, 1]')
+        if not 0 <= self.edge_score_cost_weight <= 1:
+            raise InvalidArgumentError('edge_score_cost_weight must be in [0, 1]')
+        if not 0 <= self.edge_score_length_weight <= 1:
+            raise InvalidArgumentError('edge_score_length_weight must be in [0, 1]')
+        if not 0 <= self.profile_gap_weight <= 1:
+            raise InvalidArgumentError('profile_gap_weight must be in [0, 1]')
+        if not 0 <= self.profile_seam_weight <= 1:
+            raise InvalidArgumentError('profile_seam_weight must be in [0, 1]')
+        if not 0 <= self.profile_base_gap_weight <= 1:
+            raise InvalidArgumentError('profile_base_gap_weight must be in [0, 1]')
+        if not 0 <= self.profile_base_curvature_weight <= 1:
+            raise InvalidArgumentError('profile_base_curvature_weight must be in [0, 1]')
+        if not 0 <= self.profile_boundary_weight <= 1:
+            raise InvalidArgumentError('profile_boundary_weight must be in [0, 1]')
+        if not 0 <= self.profile_strip_weight <= 1:
+            raise InvalidArgumentError('profile_strip_weight must be in [0, 1]')
+        if not 0 <= self.min_edge_confidence <= 1:
+            raise InvalidArgumentError('min_edge_confidence must be in [0, 1]')
+        if not 0 <= self.overlap_edge_priority_bonus <= 1:
+            raise InvalidArgumentError('overlap_edge_priority_bonus must be in [0, 1]')
+        if not 0 <= self.similarity_close_weight <= 1:
+            raise InvalidArgumentError('similarity_close_weight must be in [0, 1]')
+        if not 0 <= self.similarity_correlation_weight <= 1:
+            raise InvalidArgumentError('similarity_correlation_weight must be in [0, 1]')
+        if not 0 <= self.similarity_mae_weight <= 1:
+            raise InvalidArgumentError('similarity_mae_weight must be in [0, 1]')
+        if not 0 <= self.verify_fraction_floor <= 1:
+            raise InvalidArgumentError('verify_fraction_floor must be in [0, 1]')
+        if not 0 <= self.verify_fraction_ceiling <= 1:
+            raise InvalidArgumentError('verify_fraction_ceiling must be in [0, 1]')
+        if not 0 < self.adjacency_min_fraction <= 1:
+            raise InvalidArgumentError('adjacency_min_fraction must be in (0, 1]')
+        if self.verify_fraction_floor > self.verify_fraction_ceiling:
+            raise InvalidArgumentError(
+                'verify_fraction_floor cannot exceed verify_fraction_ceiling'
+            )
+        if self.verify_fraction_scale <= 0:
+            raise InvalidArgumentError('verify_fraction_scale must be positive')
+        if self.adjacency_coarse_divisions <= 0:
+            raise InvalidArgumentError('adjacency_coarse_divisions must be positive')
+        if self.adjacency_fine_divisions <= 0:
+            raise InvalidArgumentError('adjacency_fine_divisions must be positive')
+        if self.adjacency_cost_span <= 0:
+            raise InvalidArgumentError('adjacency_cost_span must be positive')
+        if self.adjacency_uniqueness_margin_scale <= 0:
+            raise InvalidArgumentError('adjacency_uniqueness_margin_scale must be positive')
+        if self.edge_score_cost_scale <= 0:
+            raise InvalidArgumentError('edge_score_cost_scale must be positive')
+        if self.profile_strip_color_scale <= 0:
+            raise InvalidArgumentError('profile_strip_color_scale must be positive')
+        if self.similarity_mae_scale <= 0:
+            raise InvalidArgumentError('similarity_mae_scale must be positive')
+        if self.overlap_confidence_scale <= 0:
+            raise InvalidArgumentError('overlap_confidence_scale must be positive')
+        if self.informed_quorum_fraction > 1 or self.informed_quorum_area_fraction > 1:
+            raise InvalidArgumentError('informed quorum fractions must be in [0, 1]')
+
+
+@dataclass(frozen=True, slots=True)
 class AlignOptions:
+    """Settings for stitch_basic. The defaults keep the standard ordered pipeline."""
+
     min_overlap: float = 0.18
     min_match_score: float = 0.54
     auto_trim: bool = True
+    # Recover the scroll order from the frames themselves, so the input order
+    # does not matter. Applies when positions are not supplied.
+    unordered: bool = False
+    # Place whole frames and crop overlaps without per-pixel blending, so every
+    # output pixel comes from a single source frame.
+    place_only: bool = False
+    # Remove fixed interface bands repeated across frames by cropping width and
+    # height. Requires all frames to share one size.
+    crop_ui: bool = False
+    tuning: AssembleTuning = field(default_factory=AssembleTuning)
 
     def __post_init__(self):
         if not 0 < self.min_overlap < 1:
             raise InvalidArgumentError('min_overlap must be in (0, 1)')
         if not 0 < self.min_match_score <= 1:
             raise InvalidArgumentError('min_match_score must be in (0, 1]')
+        if not isinstance(self.tuning, AssembleTuning):
+            raise InvalidArgumentError('tuning must be an AssembleTuning')
 
 
 @dataclass(frozen=True, slots=True)
 class LayeredOptions:
+    """Tuning knobs for stitch_layered."""
+
     appearance: bool = True
     appearance_threshold: float = 0.60
     texture_strength: float = 80.0
@@ -172,6 +617,8 @@ class LayeredOptions:
 
 @dataclass(frozen=True, slots=True)
 class PlanOptions:
+    """Settings for plan_views."""
+
     count: int = 3
     goal: Goal = Goal.REPAIR
     step: int = 32
@@ -194,6 +641,8 @@ class PlanOptions:
 
 @dataclass(frozen=True, slots=True)
 class ViewSuggestion:
+    """One candidate view position proposed by plan_views."""
+
     scroll_position: int
     estimated_gain: float
     target_pixels: int
@@ -203,7 +652,7 @@ class ViewSuggestion:
 
 @dataclass(frozen=True, slots=True)
 class Evidence:
-    """Document-space support and screen-space UI evidence."""
+    """Document-space evidence arrays and screen-space UI maps from stitch_layered."""
 
     source_ids: array
     support: array
@@ -218,6 +667,8 @@ class Evidence:
 
 @dataclass(frozen=True, slots=True)
 class Diagnostics:
+    """Optional diagnostic images populated when diagnostics=True."""
+
     coverage: Image | None = None
     confidence: Image | None = None
     provenance: Image | None = None
@@ -226,6 +677,8 @@ class Diagnostics:
 
 @dataclass(frozen=True, slots=True)
 class GraphStats:
+    """Alignment graph statistics reported by stitch_basic."""
+
     edges: int
     rejected: int
     residual: float
@@ -233,12 +686,23 @@ class GraphStats:
 
 @dataclass(frozen=True, slots=True)
 class BasicResult:
+    """Stitched page, positions and reliability returned by stitch_basic.
+
+    confidence is the mean per-pixel trust from 0 to 1. A white unobserved pixel
+    scores 0, a pixel seen in one frame scores 0.3, two frames 0.6, and three or
+    more frames 1.0. support_fraction is the share of pixels confirmed by at
+    least two independent frames. unverified_fraction is the share of pixels left
+    white because no frame covered them. These three fields are always present,
+    even when diagnostics are off.
+    """
+
     image: Image
     positions: tuple[tuple[int, int] | None, ...]
     viewport: Viewport
     graph: GraphStats
     support_fraction: float
     unverified_fraction: float
+    confidence: float
     diagnostics: Diagnostics | None = None
 
     def save(self, path: str | Path) -> None:
@@ -250,6 +714,12 @@ class BasicResult:
 
 @dataclass(frozen=True, slots=True)
 class LayeredResult:
+    """Stitched page, scroll offsets, evidence and reliability from stitch_layered.
+
+    confidence, support_fraction and unverified_fraction carry the same meaning
+    as in BasicResult and are always present.
+    """
+
     image: Image
     scroll: tuple[int, ...]
     viewport: Viewport
@@ -257,6 +727,7 @@ class LayeredResult:
     geometry_mode: GeometryMode
     support_fraction: float
     unverified_fraction: float
+    confidence: float
     diagnostics: Diagnostics | None = None
     _native: object | None = field(default=None, repr=False, compare=False)
 
@@ -375,8 +846,18 @@ def stitch_basic(
     viewport: Viewport | tuple[int, int] | None = None,
     options: AlignOptions | None = None,
     diagnostics: bool = False,
+    ui_masks: PriorMasks | None = None,
+    mask_model: bool = False,
 ) -> BasicResult:
-    """Run the basic 2D alignment/compositing pipeline."""
+    """Stitch frames into one page and report how reliable each pixel is.
+
+    By default frames are matched in the supplied order. Set options.unordered to
+    recover the order automatically, options.place_only to composite whole frames
+    without per-pixel blending, or options.crop_ui to remove fixed interface bands
+    by cropping. The result always carries confidence, support_fraction and
+    unverified_fraction. Pass diagnostics=True for the per-pixel confidence,
+    coverage, provenance and screen mask images.
+    """
     from ._binding import stitch_basic as native_stitch
 
     options = AlignOptions() if options is None else options
@@ -388,8 +869,23 @@ def stitch_basic(
         raise InvalidArgumentError(
             f'stitch_basic: positions has {len(poses)} entries but {len(frames)} images were supplied'
         )
+    if mask_model and ui_masks is not None:
+        raise InvalidArgumentError('stitch_basic: pass ui_masks or mask_model, not both')
+    if ui_masks is not None:
+        if not isinstance(ui_masks, PriorMasks):
+            raise InvalidArgumentError('stitch_basic: ui_masks must be a PriorMasks instance')
+        if any(
+            frame.width != ui_masks.width or frame.height != ui_masks.height for frame in frames
+        ):
+            raise InvalidArgumentError('stitch_basic: ui_masks dimensions do not match frames')
+        if len(ui_masks.frames) != len(frames):
+            raise InvalidArgumentError('stitch_basic: ui_masks frame count does not match images')
+    if mask_model:
+        from .mask_model import predict_ui_masks
+
+        ui_masks = predict_ui_masks(frames)
     band = _viewport(viewport, frames[0].height, frames[0].width)
-    return native_stitch(frames, poses, band, options, diagnostics)
+    return native_stitch(frames, poses, band, options, diagnostics, ui_masks)
 
 
 def _crop_frame(image: Image, left: int, top: int, right: int, bottom: int) -> Image:
@@ -484,8 +980,8 @@ def _detect_inner_scroll_region(frames: Sequence[Image]) -> tuple[int, int, int,
     columns = _motion_span(column_hits, row_samples, 0.02, 48)
     if rows is None or columns is None:
         return None
-    # The moving pane must be surrounded by fixed chrome. If motion reaches a
-    # frame edge, this is a normal full-page/document scroll, not an inner pane.
+    # The moving pane should sit inside fixed chrome. Motion that reaches a
+    # frame edge indicates a normal full-page scroll, so skip pane detection.
     if rows[0] < 16 or rows[1] > height - 16 or columns[0] < 16 or columns[1] > width - 16:
         return None
     margin = 12
@@ -499,8 +995,8 @@ def _detect_inner_scroll_region(frames: Sequence[Image]) -> tuple[int, int, int,
     if area < width * height * 0.05 or area > width * height * 0.92:
         return None
     # Centered page content can look like an inner pane because its side
-    # margins are temporally stable.  Real application chrome carries texture
-    # (toolbars, labels, controls) on every side of the pane.
+    # margins stay temporally stable. Real application chrome has textured
+    # toolbars, labels or controls on every side of the pane.
     margins = [
         _side_texture(frames, side, left, top, right, bottom)
         for side in ('left', 'right', 'top', 'bottom')
@@ -543,9 +1039,9 @@ def _estimate_scroll(frames: Sequence[Image], viewport: Viewport | None = None) 
         negative = sum(1 for a, b in zip(known, known[1:], strict=False) if b <= a)
         return missing, negative
 
-    # The regular overlap works for normal captures.  Retry with a lower floor
-    # only when a frame is missing or a pair produced a backwards alias; this
-    # recovers short final overlaps without weakening clean captures.
+    # The default overlap handles normal captures. Retry with a lower floor
+    # only when a frame is missing or a consecutive step is not forward; clean
+    # captures stop at the default overlap.
     candidates = []
     for overlap in (0.18, 0.12, 0.08):
         values = attempt(overlap)
@@ -573,9 +1069,9 @@ def _estimate_scroll(frames: Sequence[Image], viewport: Viewport | None = None) 
             'stitch_layered: no forward scroll motion found; pass scroll=[...] explicitly'
         )
     median = positive[len(positive) // 2]
-    # Fill isolated unmatched frames from the nearest reliable positions.  The
-    # resulting page is still made only from real source pixels; only the
-    # document placement is interpolated.
+    # Fill isolated unmatched frames from the nearest reliable positions. The
+    # page pixels still come from source frames; only their document placement
+    # is interpolated.
     for index, value in enumerate(ys):
         if value is not None:
             continue
@@ -590,9 +1086,12 @@ def _estimate_scroll(frames: Sequence[Image], viewport: Viewport | None = None) 
             ys[index] = previous[1] + median
         else:
             ys[index] = following[1] - median
-    # Frames are supplied in capture order.  A negative step is therefore a
-    # periodic-content alias, not a real scroll direction; repair it from the
-    # other positive steps instead of letting one bad pair drag the whole page.
+    # Frames are supplied in capture order, so a negative step indicates a
+    # periodic-content alias and a zero step a stalled match. Replace each
+    # non-positive step with a positive neighboring step, using the larger of
+    # the two when both are positive, or with the upper median of all positive
+    # steps when neither neighbor is positive, so one bad pair cannot drag
+    # the whole page.
     if len(ys) > 1:
         steps = [ys[i + 1] - ys[i] for i in range(len(ys) - 1)]
         for index, step in enumerate(steps):
@@ -618,10 +1117,10 @@ def stitch_layered(
 ) -> LayeredResult:
     """Reconstruct a vertically scrolling page using layered evidence.
 
-    When no viewport is supplied, a moving pane surrounded by fixed application
-    chrome is detected and stitched first. Otherwise the native layer infers the
-    page content region. ``scroll`` is optional; explicit positions are useful
-    for periodic or heavily occluded pages.
+    When viewport is omitted, the code looks for a moving pane surrounded by
+    fixed application chrome and uses it as the content region. If there is no
+    such pane, the native layer infers the content region. scroll is optional;
+    explicit positions help with periodic or heavily occluded pages.
     """
     from ._binding import reconstruct_layered as native_reconstruct
 
@@ -648,7 +1147,7 @@ def stitch_layered(
     positions = _scroll(scroll) if scroll is not None else _estimate_scroll(frames, band)
     # With very little vertical motion, the activity-envelope fallback can
     # mistake ordinary page padding for fixed chrome and crop visible content.
-    # When no explicit region was found, keep the full frame instead.
+    # When viewport is still unset, keep the full frame.
     if viewport is None and len(positions) > 1:
         span = max(positions) - min(positions)
         if span <= max(48, int(frames[0].height * 0.5)):

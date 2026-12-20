@@ -1,4 +1,4 @@
-//! Deterministic UI occlusion stress set, using only ScrollWeave's Rust core.
+//! Generates a deterministic UI occlusion stress set with ScrollWeave's Rust core.
 //! cargo run --example generate_ui
 use scrollweave::{write_image, Image};
 fn main() -> Result<(), Box<dyn std::error::Error>> {

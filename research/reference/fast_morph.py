@@ -1,8 +1,8 @@
 """Dependency-light morphology for binary masks.
 
 A 2-D square opening/dilation uses two separable prefix-window passes.
-Each pass is O(HW), independent of kernel width. We deliberately retain
-uint8 masks and use bounded int32 accumulators (safe for normal image sizes).
+Each pass is O(HW), independent of kernel width. Masks stay uint8 and
+accumulators use bounded int32 values, which is safe for normal image sizes.
 """
 from __future__ import annotations
 import numpy as np

@@ -1,7 +1,7 @@
 """Experimental calibrated compositor: calibrate global flat masks against observed motion.
 
-Maintains the pixel selector unchanged, and adds a strictly scoped mask
-calibration pass. This is intentionally not a claim to handle arbitrary UI.
+The pixel selector is unchanged. This stage adds a scoped calibration pass for
+full-width flat-mask rows in the viewport edge bands.
 """
 from .layered import reconstruct_layered as _baseline
 from .core import _moving_band

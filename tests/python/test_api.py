@@ -31,6 +31,24 @@ except (NativeUnavailable, OSError):
     HAS_NATIVE = False
 
 
+def texture_image(w, h):
+    return Image(
+        w,
+        h,
+        bytes(
+            (x * 17 + y * 11 + (x * y) % 173 + ch * 53) % 256
+            for y in range(h)
+            for x in range(w)
+            for ch in range(3)
+        ),
+    )
+
+
+def crop_rows(source, top, height):
+    start = top * source.width * 3
+    return Image(source.width, height, source.rgb[start : start + height * source.width * 3])
+
+
 class PythonInterfaceTests(unittest.TestCase):
     def test_image_rgb_validation(self):
         frame = Image(2, 1, b'\xff\x00\x00' * 2)
@@ -64,6 +82,21 @@ class PythonInterfaceTests(unittest.TestCase):
             stitch_basic([image], positions=[0, 2])
         with self.assertRaises(TypeError):
             stitch_basic([object()])
+
+    def test_mask_predictor_argument_validation(self):
+        from scrollweave.mask_model import predict_ui_masks
+
+        image = Image(2, 2, b'\x00' * 12)
+        with self.assertRaises(InvalidArgumentError):
+            predict_ui_masks([])
+        with self.assertRaises(InvalidArgumentError):
+            predict_ui_masks([image], threshold=0.0)
+        with self.assertRaises(InvalidArgumentError):
+            predict_ui_masks([image], vote_fraction=0.0)
+        with self.assertRaises(InvalidArgumentError):
+            predict_ui_masks([image], vote_fraction=1.5)
+        with self.assertRaises(InvalidArgumentError):
+            predict_ui_masks([image, Image(2, 3, b'\x00' * 18)])
 
     def test_compose_validation(self):
         image = Image(1, 1, b'abc')
@@ -200,6 +233,146 @@ class ActualRustIntegrationTests(unittest.TestCase):
         self.assertEqual(result.image.rgb, source.rgb)
         self.assertEqual(result.positions, ((0, 0), (0, 20), (0, 40)))
         self.assertEqual(result.viewport, Viewport(0, 40))
+
+    def test_unordered_shuffled_input_recover(self):
+        source = texture_image(40, 200)
+        frames = [crop_rows(source, o, 120) for o in (0, 40, 80)]
+        shuffled = [frames[2], frames[0], frames[1]]
+        result = stitch_basic(
+            shuffled,
+            options=AlignOptions(auto_trim=False, unordered=True),
+        )
+        self.assertEqual(result.image.rgb, source.rgb)
+
+    def test_place_only_reproduces_source_pixels(self):
+        source = texture_image(40, 200)
+        frames = [crop_rows(source, o, 120) for o in (0, 40, 80)]
+        result = stitch_basic(
+            frames,
+            positions=[0, 40, 80],
+            options=AlignOptions(auto_trim=False, place_only=True),
+        )
+        self.assertEqual(result.image.rgb, source.rgb)
+        self.assertGreater(result.confidence, 0.0)
+
+    def test_crop_ui_removes_fixed_bands(self):
+        w, h, head, foot, rail = 40, 120, 12, 8, 6
+        content_h = h - head - foot
+        doc = texture_image(w - rail, 200)
+        frames = []
+        for origin in (0, 40, 80):
+            content = crop_rows(doc, origin, content_h)
+            data = bytearray(w * h * 3)
+            for y in range(content_h):
+                for x in range(w - rail):
+                    src = (y * (w - rail) + x) * 3
+                    dst = ((head + y) * w + rail + x) * 3
+                    data[dst : dst + 3] = content.rgb[src : src + 3]
+            for y in range(head):
+                for x in range(w):
+                    dst = (y * w + x) * 3
+                    data[dst : dst + 3] = bytes((10, 10, 10))
+            for y in range(h - foot, h):
+                for x in range(w):
+                    dst = (y * w + x) * 3
+                    data[dst : dst + 3] = bytes((10, 10, 10))
+            for y in range(h):
+                for x in range(rail):
+                    dst = (y * w + x) * 3
+                    data[dst : dst + 3] = bytes((200, 0, 0))
+            frames.append(Image(w, h, bytes(data)))
+        result = stitch_basic(frames, options=AlignOptions(auto_trim=False, crop_ui=True))
+        self.assertEqual(result.image.width, w - rail)
+        self.assertEqual(result.image.rgb, crop_rows(doc, 0, 180).rgb)
+
+    def test_unordered_crop_ui_place_only_combine(self):
+        w, h, head, foot, rail = 40, 120, 12, 8, 6
+        content_h = h - head - foot
+        doc = texture_image(w - rail, 200)
+        frames = []
+        for origin in (0, 40, 80):
+            content = crop_rows(doc, origin, content_h)
+            data = bytearray(w * h * 3)
+            for y in range(content_h):
+                for x in range(w - rail):
+                    src = (y * (w - rail) + x) * 3
+                    dst = ((head + y) * w + rail + x) * 3
+                    data[dst : dst + 3] = content.rgb[src : src + 3]
+            for y in range(head):
+                for x in range(w):
+                    dst = (y * w + x) * 3
+                    data[dst : dst + 3] = bytes((10, 10, 10))
+            for y in range(h - foot, h):
+                for x in range(w):
+                    dst = (y * w + x) * 3
+                    data[dst : dst + 3] = bytes((10, 10, 10))
+            for y in range(h):
+                for x in range(rail):
+                    dst = (y * w + x) * 3
+                    data[dst : dst + 3] = bytes((200, 0, 0))
+            frames.append(Image(w, h, bytes(data)))
+        shuffled = [frames[2], frames[0], frames[1]]
+        result = stitch_basic(
+            shuffled,
+            options=AlignOptions(auto_trim=False, unordered=True, crop_ui=True, place_only=True),
+        )
+        self.assertEqual(result.image.rgb, crop_rows(doc, 0, 180).rgb)
+
+    def test_confidence_reported_without_diagnostics(self):
+        source = texture_image(40, 200)
+        frames = [crop_rows(source, o, 120) for o in (0, 40, 80)]
+        result = stitch_basic(
+            frames,
+            positions=[0, 40, 80],
+            options=AlignOptions(auto_trim=False),
+            diagnostics=False,
+        )
+        self.assertIsNone(result.diagnostics)
+        self.assertGreater(result.confidence, 0.0)
+        self.assertLessEqual(result.confidence, 1.0)
+        self.assertGreater(result.support_fraction, 0.0)
+        self.assertEqual(result.unverified_fraction, 0.0)
+
+    def test_ui_masks_produce_clean_white_blanks(self):
+        w = 8
+        doc = Image(
+            w,
+            20,
+            bytes(
+                (x * 17 + y * 13 + ch * 29) % 256
+                for y in range(20)
+                for x in range(w)
+                for ch in range(3)
+            ),
+        )
+        top = Image(w, 12, doc.rgb[: w * 12 * 3])
+        bottom = Image(w, 12, doc.rgb[8 * w * 3 :])
+        mask_top = bytes([255] * (w * 4) + [0] * (w * 8))
+        mask_bottom = bytes([0] * (w * 8) + [255] * (w * 4))
+        result = stitch_basic(
+            [top, bottom],
+            positions=[0, 8],
+            viewport=(0, 12),
+            options=AlignOptions(auto_trim=False),
+            ui_masks=PriorMasks(w, 12, (mask_top, mask_bottom)),
+        )
+        self.assertEqual((result.image.width, result.image.height), (w, 20))
+        white = bytes([255] * (w * 3))
+        expected = white * 4 + doc.rgb[4 * w * 3 : 16 * w * 3] + white * 4
+        self.assertEqual(result.image.rgb, expected)
+
+    def test_stitch_basic_validates_ui_masks(self):
+        image = Image(4, 4, b'\x00\x00\x00' * 16)
+        masks = PriorMasks(4, 4, (b'\x00' * 16, b'\x00' * 16))
+        with self.assertRaises(InvalidArgumentError):
+            stitch_basic([image], ui_masks=masks)
+        with self.assertRaises(InvalidArgumentError):
+            stitch_basic([image], ui_masks=object())
+        with self.assertRaises(InvalidArgumentError):
+            stitch_basic([image], ui_masks=masks, mask_model=True)
+        mismatched = Image(4, 6, b'\x00\x00\x00' * 24)
+        with self.assertRaises(InvalidArgumentError):
+            stitch_basic([image, mismatched], ui_masks=masks)
 
     def test_decode_shipped_png(self):
         image = Image.open(ROOT / 'fixtures' / 'compressed_rgb.png')

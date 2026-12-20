@@ -1,10 +1,10 @@
 """Self-supervised, video-specific overlay appearance prior.
 
-Only learns from cross-scroll *independent witness* labels; no annotation,
-semantic UI classes, oracle positions or test ground truth are used.
+Training uses only cross-scroll independent-witness labels; annotations,
+semantic UI classes, oracle positions and test ground truth are not used.
 
-This is a weak prior, not a segmentation oracle. All estimates are diagnostic
-and can be wrong if the page itself resembles the UI's appearance.
+This prior is weak. Its estimates are diagnostic and can be wrong when the page
+itself resembles the UI's appearance.
 """
 from __future__ import annotations
 import numpy as np
@@ -28,8 +28,8 @@ def ui_appearance_probability(
     `document_witness` marks observations that agree with another independent
     scroll position.
 
-    The labels used for learning are *only* the image-derived observations.
-    The output is for every input frame (including frames held out of learning).
+    The learning labels are only the image-derived observations.
+    The output covers every input frame, including frames held out of learning.
     """
     arr = np.asarray(frames, dtype=np.uint8)
     suspect = np.asarray(suspect, dtype=bool)

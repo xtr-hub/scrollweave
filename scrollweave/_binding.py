@@ -1,4 +1,4 @@
-"""Rust ABI binding via the Python standard library (ctypes)."""
+"""ctypes bindings to the Rust ABI for the ScrollWeave native library."""
 
 from __future__ import annotations
 
@@ -42,6 +42,194 @@ class _Owned(c.Structure):
     ]
 
 
+class _AssembleTuning(c.Structure):
+    _fields_ = [
+        ('keypoint_cells', c.c_size_t),
+        ('keypoints_per_cell', c.c_size_t),
+        ('corner_contrast', c.c_int32),
+        ('corner_min_points', c.c_size_t),
+        ('keypoint_min_side', c.c_size_t),
+        ('descriptor_min_similarity', c.c_float),
+        ('vote_bin', c.c_int32),
+        ('vote_min_support', c.c_size_t),
+        ('max_overlap_candidates', c.c_size_t),
+        ('verify_fraction_scale', c.c_double),
+        ('verify_fraction_floor', c.c_double),
+        ('verify_fraction_ceiling', c.c_double),
+        ('verify_min_side', c.c_size_t),
+        ('verify_sampling_area', c.c_double),
+        ('verify_min_samples', c.c_size_t),
+        ('pixel_close_delta', c.c_int32),
+        ('informed_gradient_delta', c.c_int32),
+        ('informed_close_delta', c.c_int32),
+        ('smooth_max_mae', c.c_double),
+        ('smooth_min_correlation', c.c_double),
+        ('smooth_min_std', c.c_double),
+        ('informed_quorum_cap', c.c_size_t),
+        ('informed_quorum_fraction', c.c_double),
+        ('informed_quorum_area_fraction', c.c_double),
+        ('informed_quorum_floor', c.c_size_t),
+        ('informed_close_fraction', c.c_double),
+        ('informed_max_mae', c.c_double),
+        ('textured_max_mae', c.c_double),
+        ('textured_close_fraction', c.c_double),
+        ('similarity_close_weight', c.c_double),
+        ('similarity_correlation_weight', c.c_double),
+        ('similarity_mae_weight', c.c_double),
+        ('similarity_mae_scale', c.c_double),
+        ('overlap_confidence_scale', c.c_double),
+        ('overlap_confidence_base', c.c_double),
+        ('overlap_confidence_gain', c.c_double),
+        ('overlap_score_bonus', c.c_double),
+        ('informed_min_fraction', c.c_double),
+        ('adjacency_min_fraction', c.c_double),
+        ('adjacency_coarse_divisions', c.c_double),
+        ('adjacency_fine_divisions', c.c_double),
+        ('adjacency_top_candidates', c.c_size_t),
+        ('adjacency_overlap_penalty', c.c_double),
+        ('adjacency_shift_tiebreak', c.c_double),
+        ('adjacency_refine_radius', c.c_int32),
+        ('adjacency_max_cost', c.c_double),
+        ('adjacency_cost_span', c.c_double),
+        ('adjacency_uniqueness_distance_fraction', c.c_double),
+        ('adjacency_uniqueness_min_distance', c.c_int32),
+        ('adjacency_uniqueness_base', c.c_double),
+        ('adjacency_uniqueness_gain', c.c_double),
+        ('adjacency_uniqueness_margin_scale', c.c_double),
+        ('adjacency_uniqueness_same_shift', c.c_double),
+        ('edge_confidence_floor', c.c_double),
+        ('edge_confidence_gain', c.c_double),
+        ('edge_confidence_length_floor', c.c_double),
+        ('edge_confidence_length_gain', c.c_double),
+        ('edge_confidence_cap', c.c_double),
+        ('edge_score_cost_weight', c.c_double),
+        ('edge_score_cost_scale', c.c_double),
+        ('edge_score_length_weight', c.c_double),
+        ('profile_gap_weight', c.c_double),
+        ('profile_seam_weight', c.c_double),
+        ('profile_activity_scale', c.c_double),
+        ('blank_seam_evidence', c.c_double),
+        ('profile_base_gap_weight', c.c_double),
+        ('profile_base_curvature_weight', c.c_double),
+        ('profile_cost_baseline', c.c_double),
+        ('profile_boundary_weight', c.c_double),
+        ('profile_strip_weight', c.c_double),
+        ('profile_strip_color_scale', c.c_double),
+        ('profile_strip_width', c.c_size_t),
+        ('min_edge_samples', c.c_size_t),
+        ('min_edge_confidence', c.c_float),
+        ('overlap_edge_priority_bonus', c.c_float),
+        ('edge_consistency_tolerance', c.c_int32),
+        ('edge_refine_iterations', c.c_size_t),
+        ('solver_swap_limit', c.c_size_t),
+        ('solver_restarts', c.c_size_t),
+        ('solver_residual_one_weight', c.c_double),
+        ('layout_coverage_weight', c.c_double),
+        ('layout_conflict_weight', c.c_double),
+        ('layout_compactness_weight', c.c_double),
+        ('uniform_agreement_threshold', c.c_double),
+    ]
+
+
+_TUNING_FIELDS = (
+    'keypoint_cells',
+    'keypoints_per_cell',
+    'corner_contrast',
+    'corner_min_points',
+    'keypoint_min_side',
+    'descriptor_min_similarity',
+    'vote_bin',
+    'vote_min_support',
+    'max_overlap_candidates',
+    'verify_fraction_scale',
+    'verify_fraction_floor',
+    'verify_fraction_ceiling',
+    'verify_min_side',
+    'verify_sampling_area',
+    'verify_min_samples',
+    'pixel_close_delta',
+    'informed_gradient_delta',
+    'informed_close_delta',
+    'smooth_max_mae',
+    'smooth_min_correlation',
+    'smooth_min_std',
+    'informed_quorum_cap',
+    'informed_quorum_fraction',
+    'informed_quorum_area_fraction',
+    'informed_quorum_floor',
+    'informed_close_fraction',
+    'informed_max_mae',
+    'textured_max_mae',
+    'textured_close_fraction',
+    'similarity_close_weight',
+    'similarity_correlation_weight',
+    'similarity_mae_weight',
+    'similarity_mae_scale',
+    'overlap_confidence_scale',
+    'overlap_confidence_base',
+    'overlap_confidence_gain',
+    'overlap_score_bonus',
+    'informed_min_fraction',
+    'adjacency_min_fraction',
+    'adjacency_coarse_divisions',
+    'adjacency_fine_divisions',
+    'adjacency_top_candidates',
+    'adjacency_overlap_penalty',
+    'adjacency_shift_tiebreak',
+    'adjacency_refine_radius',
+    'adjacency_max_cost',
+    'adjacency_cost_span',
+    'adjacency_uniqueness_distance_fraction',
+    'adjacency_uniqueness_min_distance',
+    'adjacency_uniqueness_base',
+    'adjacency_uniqueness_gain',
+    'adjacency_uniqueness_margin_scale',
+    'adjacency_uniqueness_same_shift',
+    'edge_confidence_floor',
+    'edge_confidence_gain',
+    'edge_confidence_length_floor',
+    'edge_confidence_length_gain',
+    'edge_confidence_cap',
+    'edge_score_cost_weight',
+    'edge_score_cost_scale',
+    'edge_score_length_weight',
+    'profile_gap_weight',
+    'profile_seam_weight',
+    'profile_activity_scale',
+    'blank_seam_evidence',
+    'profile_base_gap_weight',
+    'profile_base_curvature_weight',
+    'profile_cost_baseline',
+    'profile_boundary_weight',
+    'profile_strip_weight',
+    'profile_strip_color_scale',
+    'profile_strip_width',
+    'min_edge_samples',
+    'min_edge_confidence',
+    'overlap_edge_priority_bonus',
+    'edge_consistency_tolerance',
+    'edge_refine_iterations',
+    'solver_swap_limit',
+    'solver_restarts',
+    'solver_residual_one_weight',
+    'layout_coverage_weight',
+    'layout_conflict_weight',
+    'layout_compactness_weight',
+    'uniform_agreement_threshold',
+)
+
+
+def _tuning_struct(tuning):
+    return _AssembleTuning(**{name: getattr(tuning, name) for name in _TUNING_FIELDS})
+
+
+class _MaskRef(c.Structure):
+    _fields_ = [
+        ('data', c.POINTER(c.c_uint8)),
+        ('len', c.c_size_t),
+    ]
+
+
 class _Config(c.Structure):
     _fields_ = [
         ('level', c.c_uint8),
@@ -53,6 +241,11 @@ class _Config(c.Structure):
         ('known_positions', c.POINTER(c.c_int32)),
         ('min_overlap', c.c_double),
         ('min_match_score', c.c_double),
+        ('tuning', c.POINTER(_AssembleTuning)),
+        ('ui_masks', c.POINTER(_MaskRef)),
+        ('unordered', c.c_uint8),
+        ('place_only', c.c_uint8),
+        ('crop_ui', c.c_uint8),
     ]
 
 
@@ -65,6 +258,7 @@ class _Stats(c.Structure):
         ('graph_residual', c.c_double),
         ('independent_support_ratio', c.c_double),
         ('unknown_ratio', c.c_double),
+        ('confidence', c.c_double),
     ]
 
 
@@ -128,10 +322,10 @@ def _configure(lib):
     err = [c.c_void_p, c.c_size_t]
     lib.sw_api_version.restype = c.c_uint32
     version = lib.sw_api_version()
-    if version != 5:
+    if version != 7:
         raise NativeUnavailable(
             f'ScrollWeave native ABI mismatch: library reports v{version}, '
-            'but this Python package requires v5. Reinstall scrollweave so the '
+            'but this Python package requires v7. Reinstall scrollweave so the '
             'Python files and native library come from the same release.'
         )
     lib.sw_read_image.argtypes = [c.c_char_p, c.POINTER(_Owned), *err]
@@ -336,7 +530,7 @@ def compose(images, layout, columns, gap, background):
         lib.sw_free_image(c.byref(out))
 
 
-def stitch_basic(images, positions, viewport, options, diagnostics):
+def stitch_basic(images, positions, viewport, options, diagnostics, ui_masks=None):
     lib = _load()
     refs, pinned = _refs(images)
     known = None
@@ -344,6 +538,13 @@ def stitch_basic(images, positions, viewport, options, diagnostics):
         values = [int(value) for pair in positions for value in pair]
         known = (c.c_int32 * len(values))(*values)
     top, bottom = (-1, -1) if viewport is None else viewport.pair()
+    tuning = _tuning_struct(options.tuning)
+    mask_data = None
+    mask_ref = None
+    if ui_masks is not None:
+        raw = ui_masks.raw()
+        mask_data = (c.c_uint8 * len(raw)).from_buffer_copy(raw)
+        mask_ref = _MaskRef(c.cast(mask_data, c.POINTER(c.c_uint8)), len(raw))
     config = _Config(
         2,
         bool(options.auto_trim),
@@ -354,6 +555,11 @@ def stitch_basic(images, positions, viewport, options, diagnostics):
         c.cast(known, c.POINTER(c.c_int32)) if known is not None else None,
         options.min_overlap,
         options.min_match_score,
+        c.pointer(tuning),
+        c.pointer(mask_ref) if mask_ref is not None else None,
+        bool(options.unordered),
+        bool(options.place_only),
+        bool(options.crop_ui),
     )
     out = _Response()
     err = c.create_string_buffer(4096)
@@ -385,17 +591,14 @@ def stitch_basic(images, positions, viewport, options, diagnostics):
             graph=GraphStats(stats.graph_edges, stats.graph_rejected, stats.graph_residual),
             support_fraction=stats.independent_support_ratio,
             unverified_fraction=stats.unknown_ratio,
+            confidence=stats.confidence,
             diagnostics=debug,
         )
     finally:
         lib.sw_free_stitch_response(c.byref(out))
 
 
-# Layered binary ABI: original C ABI remains present; new responses are owned by Rust.
-class _MaskRef(c.Structure):
-    _fields_ = [('data', c.POINTER(c.c_uint8)), ('len', c.c_size_t)]
-
-
+# Layered ABI: the original C ABI is still available; layered responses are owned by Rust.
 class _LayeredConfig(c.Structure):
     _fields_ = [
         ('positions', c.POINTER(c.c_int32)),
@@ -504,7 +707,7 @@ class _LayeredHandle:
 
 
 def detect_layered_content(images):
-    """Return (left, top, right, bottom) fixed-chrome content bounds, or None."""
+    """Return (left, top, right, bottom) bounds of the content inside fixed chrome, or None."""
     lib = _load()
     if not images:
         raise InvalidArgumentError('at least one frame is required')
@@ -525,8 +728,8 @@ def detect_layered_content(images):
 
 def _layered_run(images, positions, viewport, options, diagnostics):
     lib = _load()
-    if lib.sw_api_version() != 5:
-        raise NativeUnavailable('layered Rust reconstruction requires ABI version 5')
+    if lib.sw_api_version() != 7:
+        raise NativeUnavailable('layered Rust reconstruction requires ABI version 7')
     from .api import (
         Diagnostics,
         Evidence,
@@ -670,6 +873,11 @@ def _layered_run(images, positions, viewport, options, diagnostics):
             geometry_mode=modes[response.geometry_mode],
             support_fraction=sum(1 for value in support if value > 0) / max(1, len(support)),
             unverified_fraction=sum(unverified) / max(1, len(unverified)),
+            confidence=sum(
+                0.0 if value == 0 else 0.3 if value == 1 else 0.6 if value == 2 else 1.0
+                for value in support
+            )
+            / max(1, len(support)),
             diagnostics=debug,
             _native=_LayeredHandle(lib, response.handle),
         )

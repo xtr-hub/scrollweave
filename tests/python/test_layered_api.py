@@ -44,6 +44,7 @@ def layered_result():
         geometry_mode=GeometryMode.INSUFFICIENT_MOTION,
         support_fraction=0.0,
         unverified_fraction=1.0,
+        confidence=0.0,
         _native=object(),
     )
 

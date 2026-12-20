@@ -1,7 +1,8 @@
-"""Strict FULL-PAGE evaluation of native Rust output, with no scientific Python dependency.
+"""Strict full-page evaluation of native Rust output using only the Python
+standard library and ScrollWeave.
 
-Does not use truth to reconstruct. The truth PNG is read ONLY after the result exists.
-Missing rows count as errors and height mismatch is separately reported.
+The truth image is opened after reconstruction. Missing rows count as errors,
+and height mismatch is reported separately.
 """
 
 from __future__ import annotations
@@ -29,7 +30,8 @@ def evaluate(result: Image, truth: Image):
                 c = result.rgb[a : a + 3]
                 err = sum(abs(ref[i] - c[i]) for i in range(3))
             else:
-                # Explicit penalty for missing image content, not cropping to overlap.
+                # Charge each missing pixel the maximum error (3 * 255); metrics
+                # are normalized by the full truth size.
                 err = 3 * 255
                 missing += 1
             accum += err

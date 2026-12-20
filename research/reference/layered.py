@@ -1,7 +1,7 @@
 """Research-stage two-coordinate UI segmentation.
 
 Uses cross-scroll-position witnesses to infer screen-space static overlays.
-Never uses test ground truth. The graph-cut alternative is a separate ablation.
+Test ground truth is not used. The graph-cut alternative is a separate ablation.
 """
 import numpy as np
 from scipy import ndimage as ndi
@@ -26,7 +26,7 @@ def train_occlusion(frames,p,top,bottom, tolerance=4):
         ys=(docy-p[ids]+top).astype(np.intp)
         vals=frames[ids,ys].astype(np.int16)
         matches=np.max(np.abs(vals[:,None,:,:]-vals[None,:,:,:]),axis=-1)<=tolerance
-        # Evidence only from DISTINCT scroll offsets.
+        # Evidence only from distinct scroll offsets.
         matches &= (p[ids,None]!=p[None,ids])[:,:,None]
         good=matches.sum(axis=1)
         consensus=good.max(axis=0)>0
@@ -48,9 +48,9 @@ def train_occlusion(frames,p,top,bottom, tolerance=4):
     smooth_rate=smooth_num/np.maximum(smooth_den,1e-5)
     support=(smooth_den>=2.0)
     screen_seed=support & (smooth_rate>=0.45)
-    # Extend into thin halos via proximity, not use indiscriminate dilation
+    # Extend into thin halos with a bounded dilation of the closed seed mask.
     screen_mask=ndi.binary_dilation(ndi.binary_closing(screen_seed,structure=np.ones((5,5))),iterations=4)
-    # Per-frame object candidate: large coherent outlier regions (not text)
+    # Per-frame object candidate: large coherent outlier regions that are not text
     dyn=np.zeros_like(suspect,bool)
     for i in range(n):
         layer=ndi.binary_closing(suspect[i].astype(bool),structure=np.ones((7,7)))
@@ -69,12 +69,12 @@ def train_occlusion(frames,p,top,bottom, tolerance=4):
 def _static_screen_structure(frames:np.ndarray, positions:np.ndarray, threshold=.82):
     """Independent screen-space evidence, without a document consensus.
 
-    Stationary *edges* get seeded; stationary low-texture page backgrounds do
+    Stationary edges get seeded; stationary low-texture page backgrounds do
     not automatically become UI. Seed neighborhoods fill flat UI interiors.
     Uses one screenshot per unique scroll offset to avoid duplicate bias.
     """
     first_indices=list(dict((int(v),i) for i,v in reversed(list(enumerate(positions)))).values())
-    # sort for deterministic result, not depending on arbitrary input order
+    # sort for a deterministic result independent of input order
     first_indices=sorted(first_indices)
     subset=frames[first_indices].astype(np.int16)
     if len(subset)<3:return np.zeros(frames.shape[1:3],bool)
@@ -95,12 +95,12 @@ def reconstruct_layered(frames, positions, recurrent_mask=None, flat_mask=None,
                         *, segmentation='temporal', include_transients=False,
                         texture_strength=80, appearance='off',
                         appearance_threshold=0.60, training_indices=None):
-    """Reconstruct from ALIGNED RGB frames, inferring a stationary UI layer.
+    """Reconstruct from aligned RGB frames, inferring a stationary UI layer.
 
-    segmentation='temporal': temporal witness mask (default, better on test).
+    segmentation='temporal': temporal witness mask; the default, better on test.
     segmentation='graphcut': graph-cut Potts binary screen-layer mask.
-    include_transients: experimental, may harm precision (default False).
-    Returns (Reconstruction, debug-dict).
+    include_transients: experimental, may harm precision; defaults to False.
+    Returns a Reconstruction and a debug dictionary.
     """
     frames=np.asarray(frames,np.uint8)
     positions=np.asarray(positions,int)

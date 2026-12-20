@@ -1,11 +1,12 @@
-"""Research-stage expected *repair*, not just corroboration, active view planning.
+"""Research-stage active view planning for expected repair beyond corroboration.
 
-All inputs come from CURRENTLY OBSERVED frames, reconstruction provenance,
-and their fitted masks. Never consumes hidden candidate-frame pixels or ground truth.
+All inputs come from currently observed frames, reconstruction provenance,
+and their fitted masks. Hidden candidate-frame pixels and ground truth are
+not read.
 
-A risk score is not a calibrated probability; it is an explicitly documented
-heuristic proxy for source corruption and possible replacement. Return scores
-along with a per-pixel uncertainty breakdown; don't call scores accuracy.
+Risk scores are heuristic proxies for source corruption and possible replacement.
+They are not calibrated probabilities or accuracy estimates. Scores are returned
+with a per-pixel uncertainty breakdown.
 """
 from dataclasses import dataclass
 import numpy as np
@@ -34,17 +35,17 @@ def _validate(frames, positions, source_ids, band, evidence):
 
 def source_risk(frames, positions, source_ids, evidence, *, band, estimated_ui=None,
                 screen_risk=None, outlier_hint=None):
-    """Build a *document-space* risk field from independent evidence and source provenance.
+    """Build a document-space risk field from independent evidence and source provenance.
 
-    Evidence is measured at different scroll positions, not repeated frames.
-    Pixel-source masks are sampled at the chosen source's SCREEN coordinate.
-    No tests' ground truth or unobserved pixels are used.
+    Evidence comes from distinct scroll positions; repeated frames add no evidence.
+    Pixel-source masks are sampled at the chosen source's screen coordinate.
+    Test ground truth and unobserved pixels are not used.
     """
     frames,p,sources,top,bottom=_validate(frames,positions,source_ids,band,evidence)
     dh,w=sources.shape
     origin=p.min(); p=p-origin
     n,h=frames.shape[:2]
-    # Missing corroboration raises uncertainty, but is NOT labelled a true error.
+    # Missing corroboration raises uncertainty; it is not labelled a true error.
     risk=(0.08 + 0.52*evidence.unverified.astype(np.float32)
           + 0.23*evidence.conflict.astype(np.float32))
     risk += 0.07*(evidence.independent_views==0)
@@ -90,10 +91,9 @@ def plan_repair_views(frames, positions, source_ids, evidence, *, viewport_band,
                       minimum_separation=48, return_priority=False):
     """Select a new scroll viewport maximizing estimated repair opportunity.
 
-    Assumes candidate offsets are feasible actions. The planner does not inspect
-    any candidate RGB pixels, and doesn't guarantee a compositor will repair.
-    It explicitly prioritizes *already reconstructed* at-risk regions; this
-    separates its objective from verification-oriented planners.
+    Candidate offsets are treated as feasible actions. The planner ranks them
+    from the risk field without inspecting candidate RGB pixels. The objective
+    prioritizes already reconstructed at-risk regions.
     """
     frames,p,sources,top,bottom=_validate(frames,positions,source_ids,viewport_band,evidence)
     if count<1 or step<1 or minimum_separation<0:raise ValueError('bad planning controls')
@@ -110,9 +110,9 @@ def plan_repair_views(frames, positions, source_ids, evidence, *, viewport_band,
                      estimated_ui=estimated_ui,screen_risk=screen_risk,outlier_hint=outlier_hint)
     priority=np.zeros((H,w),np.float32)
     # Only content already represented in the reconstruction is repairable; unseen
-    # document extension is a separate *coverage* planner objective.
+    # document extension is a separate coverage planning objective.
     priority[:len(risk)]=risk
-    # Respect candidate's ability to offer a NEW independent view.
+    # Respect candidate's ability to offer a new independent view.
     if candidates is None:
         grid=list(range(0,max(1,H-view_h+1),step))+[max(0,H-view_h)]
     else:grid=[int(x)-origin for x in candidates]

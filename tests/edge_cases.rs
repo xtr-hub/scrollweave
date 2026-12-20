@@ -1,4 +1,4 @@
-//! Additional regression tests for edge cases that the original suite did not cover.
+//! Additional regression tests covering edge cases.
 use scrollweave::align::{match_pair, Match};
 use scrollweave::codec::{read_image, write_image};
 use scrollweave::compose::{compose, ComposeOptions, Layout};

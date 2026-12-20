@@ -6,7 +6,7 @@ B=Path(__file__).resolve().parents[1]/'fixtures'
 files=sorted((B/'screenshots').glob('*.png'))
 imgs=np.stack([np.asarray(Image.open(p).convert('RGB')) for p in files]).astype(np.uint8)
 N,H,W,C=imgs.shape
-# Motion-rich rows are automatic estimated, not parameterized as known UI coordinates.
+# Motion-rich rows are estimated automatically from temporal variance.
 small=imgs[:,::2,::2,:].astype(np.float32)
 variance=np.sqrt(small.var(axis=0).mean(axis=2)) # h,w
 row_motion=np.median(variance,axis=1)
@@ -15,7 +15,7 @@ mask=row_motion > max(6, np.percentile(row_motion,75)*.30)
 ys=np.where(mask)[0]
 y0=max(0, 2*int(ys.min())-3);y1=min(H,2*int(ys.max()+1)+3)
 print('automatically located moving page region',y0,y1,'row variance',row_motion.min(),row_motion.max())
-# Static-confidence probability from temporal color constancy (calibrated on this dataset with no known masks).
+# Static-confidence probability from temporal color constancy, calibrated on this dataset without known masks.
 median_rgb=np.median(small,axis=0)
 stable=np.mean(np.max(np.abs(small-median_rgb),axis=-1)<=5,axis=0)
 # static element typically remains identical in >=70% frames
@@ -37,7 +37,7 @@ feat=np.zeros_like(g)
 feat[:,:,1:-1]=(g[:,:,2:]-g[:,:,:-2])/2
 feat[:,1:-1,:]+= (g[:,2:,:]-g[:,:-2,:])/2
 feat=feat*weights[None,:,:]
-# FFT across vertical axis per x, sum global 2D evidence. No fixed tiles.
+# FFT across the vertical axis per x; sum global 2D evidence without fixed tiles.
 h=feat.shape[1];w=feat.shape[2];fftlen=1
 while fftlen < 2*h:fftlen*=2
 FF=np.fft.rfft(feat,n=fftlen,axis=1)
@@ -84,7 +84,7 @@ def match(i,j,topk=5):
         d=int(dvals[k]*DS)
         v=refine(i,j,d,rs=DS*2)
         if v and all(abs(v[0]-p[0])>2 for p in peaks):peaks.append(v)
-    # screen-fixed candidate dy=0 only if it is truly a still image, not used here
+    # screen-fixed candidate dy=0 applies only to a truly still image and is not used here.
     return max(peaks,key=lambda x:x[1]) if peaks else None
 
 if __name__=='__main__':

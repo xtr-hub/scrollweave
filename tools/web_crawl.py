@@ -1,18 +1,20 @@
 """Crawl arbitrary web pages and run the same pixel-truth smoke evaluation.
 
-Unlike ``web_smoke.py`` (the deterministic local regression corpus), this tool
-accepts real HTTP(S) or local file URLs.  For each page it:
+This tool crawls real HTTP(S) or local file URLs with the same pixel-truth
+evaluation as the deterministic local regression corpus in ``web_smoke.py``.
+For each page it:
 
-1. warms up the page by scrolling to the bottom (lazy images/content),
+1. warms up the page by scrolling to the bottom to load lazy images and content,
 2. detects fixed/sticky elements attached to a viewport edge from computed CSS,
 3. captures scrolling viewport frames plus a full-page truth image with those
    edge elements hidden,
-4. evaluates three modes: browser-viewport + automatic positions (primary),
-   pure automatic viewport/positions, and optionally known geometry.
+4. evaluates three modes: browser viewport with automatic positions as the
+   primary mode, pure automatic viewport and positions, and optionally known
+   geometry.
 
 Real sites can contain animations, ads, consent overlays and lazy widgets that
-do not have a stable document-space truth.  Treat this as a diagnostic smoke
-suite, not as a claim that every production site should pass pixel-exactly.
+do not have a stable document-space truth. Use this as a diagnostic smoke
+suite; production pages with such dynamic content may fail pixel-exact checks.
 
 Usage::
 

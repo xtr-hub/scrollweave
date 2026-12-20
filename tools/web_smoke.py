@@ -4,19 +4,20 @@ What it does
 ------------
 1. Generates ``--count`` real HTML pages with varied fixed headers, left/right
    rails, fixed footers, themes, fonts and content blocks.
-2. Renders them in headless Chrome through the DevTools Protocol.  For every
+2. Renders them in headless Chrome through the DevTools Protocol. For every
    page it captures the viewport at several scroll positions plus one full-page
-   truth image with the fixed chrome hidden.  A ``capture.json`` records the
+   truth image with the fixed chrome hidden. A ``capture.json`` records the
    actual DOM geometry.
-3. Runs ScrollWeave twice per page:
-   * ``known``  - expected content rectangle and exact scroll positions;
+3. Runs ScrollWeave on each page:
+   * ``known``  - expected content rectangle and exact scroll positions; run
+     when ``--explicit`` is given;
    * ``auto``   - the default public API: automatic viewport and positions.
 4. Compares pixels against the cropped full-page truth and writes a JSON and
    Markdown report.
 
-The corpus is intentionally local: it is reproducible, has no third-party
-Python/Node packages, and does not depend on the public network.  The same
-harness can still be pointed at a different Chrome binary with ``CHROME``.
+The corpus is local and reproducible: it needs no third-party Python or Node
+packages and no public network access. The harness can be pointed at a
+different Chrome binary with ``CHROME``.
 
 Usage::
 
@@ -24,8 +25,8 @@ Usage::
     py tools/web_smoke.py --count 8 --no-capture --allow-small  # inspect a run
     py tools/web_smoke.py --count 120 --explicit                # also known run
 
-The default output directory is ``output/web_smoke``.  It is generated state and
-is intentionally not part of the source distribution.
+The default output directory is ``output/web_smoke``. It is generated state and
+is not part of the source distribution.
 """
 
 from __future__ import annotations
@@ -99,7 +100,9 @@ def _compare(result, truth) -> dict:
     large = 0
     missing_pixels = 0
     extra_pixels = extra_rows * width
-    # Width mismatch is rare but should not be silently cropped away.
+    # Report width differences explicitly: within the truth height, truth
+    # columns past result.width count as missing; extra result columns are
+    # reported through width_extra_pixels.
     width_missing = max(0, width - result.width)
     width_extra = max(0, result.width - width)
     for y in range(max(height, result.height)):
@@ -143,8 +146,8 @@ def _pass(metrics: dict, strict: bool = False) -> bool:
         return False
     if strict:
         # Chrome's subpixel text compositing can differ by a few hundred pixels
-        # between scroll positions even with exact geometry; keep this much
-        # stricter than the automatic pipeline but not literally byte-exact.
+        # between scroll positions even with exact geometry. Keep the threshold
+        # much tighter than the automatic pipeline while allowing for that.
         return metrics['mae_0_255'] <= 0.1 and metrics['exact_fraction'] >= 0.998
     return (
         metrics['mae_0_255'] <= 1.0

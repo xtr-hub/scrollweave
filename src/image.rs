@@ -5,9 +5,9 @@ use std::fmt::{self, Display};
 pub enum ErrorKind {
     /// Invalid caller input or argument combination.
     Input,
-    /// Requested format/operation is not supported.
+    /// Requested format or operation is not supported.
     Unsupported,
-    /// A documented size/dimension/count limit was exceeded.
+    /// A documented size, dimension or count limit was exceeded.
     Limit,
     /// Filesystem or I/O failure.
     Io,
@@ -22,7 +22,7 @@ pub enum ErrorKind {
 pub struct SwError {
     /// Machine-readable category.
     pub kind: ErrorKind,
-    /// Human-readable detail; this is what Python receives.
+    /// Human-readable detail passed through to Python.
     pub message: String,
 }
 impl SwError {

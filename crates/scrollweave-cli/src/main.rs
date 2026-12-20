@@ -5,17 +5,22 @@ use std::process;
 
 fn usage() {
     eprintln!(
-        r#"ScrollWeave RustCore {} - no third-party Cargo dependencies
+        r#"ScrollWeave RustCore {} - uses only the Rust standard library
 Usage:
-  scrollweave stitch [--crop TOP BOTTOM] [--positions "x,y;x,y;..."] [--debug DIR] [-o OUT.png] INPUT.png...
+  scrollweave stitch [--crop TOP BOTTOM] [--positions "x,y;x,y;..."] [--unordered] [--place-only] [--crop-ui] [--debug DIR] [-o OUT.png] INPUT.png...
   scrollweave compose [--layout vertical|horizontal|grid|overlay] [--columns N] [--gap N] [-o OUT.png] INPUT.png...
   scrollweave inspect INPUT.png
   scrollweave --version
 Formats: 8-bit non-interlaced PNG / BMP24 / PPM P6.
-Video and JPEG: decode to RGB/PNG with the host application; optional external FFmpeg is not bundled.
+Video and JPEG: decode to RGB/PNG in the host application; external FFmpeg is optional and not bundled.
 Examples:
   scrollweave stitch --debug diagnostic -o long.png 1.png 2.png 3.png
   scrollweave compose --layout grid --columns 3 --gap 8 -o sheet.png *.png
+Stitch modes:
+  --unordered   Recover the scroll order so input frames may be in any order.
+  --place-only  Place whole frames and crop overlaps, with no per-pixel blending.
+  --crop-ui     Remove fixed headers, footers and side rails by cropping.
+Every stitch prints confidence, supported and unobserved pixel percentages.
 "#,
         env!("CARGO_PKG_VERSION")
     )
@@ -59,6 +64,9 @@ fn run() -> Result<(), String> {
     let mut crop = None;
     let mut debug = None;
     let mut known_positions: Option<Vec<(i32, i32)>> = None;
+    let mut unordered = false;
+    let mut place_only = false;
+    let mut crop_ui = false;
     let mut paths = Vec::new();
     let mut i = 1;
 
@@ -105,6 +113,9 @@ fn run() -> Result<(), String> {
                 i += 1;
                 debug = Some(args.get(i).ok_or("--debug requires directory")?.clone());
             }
+            "--unordered" => unordered = true,
+            "--place-only" => place_only = true,
+            "--crop-ui" => crop_ui = true,
             "--help" | "-h" => {
                 usage();
                 return Ok(());
@@ -146,6 +157,9 @@ fn run() -> Result<(), String> {
         let options = BasicOptions {
             viewport: crop,
             known_positions,
+            unordered,
+            place_only,
+            crop_ui,
             ..BasicOptions::default()
         };
         let result = stitch_basic(&images, &options).map_err(|e| e.to_string())?;
@@ -159,13 +173,12 @@ fn run() -> Result<(), String> {
             "viewport: {:?}, accepted edges: {}, rejected: {}",
             result.viewport, result.graph_edges, result.graph_rejected
         );
-        if let Some(ref diagnostics) = result.diagnostics {
-            println!(
-                "independent support: {:.1}%, unverified: {:.1}%",
-                diagnostics.independent_support_ratio * 100.0,
-                diagnostics.unknown_ratio * 100.0
-            );
-        }
+        println!(
+            "confidence: {:.1}%, supported: {:.1}%, unobserved: {:.1}%",
+            result.reliability.confidence * 100.0,
+            result.reliability.support_fraction * 100.0,
+            result.reliability.unobserved_fraction * 100.0
+        );
         if let Some(directory) = debug {
             result.save_debug(&directory).map_err(|e| e.to_string())?;
             println!("diagnostics: {}", directory);

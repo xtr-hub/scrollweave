@@ -1,9 +1,9 @@
 """Independent document-coordinate evidence, including duplicate-view handling.
 
-This module never accesses a ground-truth page. Multiple frames captured at the
-same scroll offset count as ONE independent viewpoint. They may still supply
-alternative pixels, so a corrupt member of a duplicate group is not allowed
-silently to suppress a clean member during audit.
+This module does not access any ground-truth page. Multiple frames captured at
+the same scroll offset count as a single independent viewpoint. They may still
+supply alternative pixels, so a corrupt member of a duplicate group is not
+allowed silently to suppress a clean member during audit.
 """
 from dataclasses import dataclass
 import numpy as np
@@ -38,7 +38,8 @@ def audit_sources(frames, positions, source_ids, *, tolerance=3, band=None) -> E
     conflict = np.zeros((dh, w), bool)
     invalid = (sources < 0) | (sources >= n)
     cols = np.arange(w)
-    # Mapping by unique scroll position; duplicates are alternatives, not votes.
+    # Map by unique scroll position; duplicates count as one vote and may
+    # supply alternative pixels.
     by_position = {}
     for index, offset in enumerate(p):
         by_position.setdefault(int(offset), []).append(index)
@@ -60,7 +61,7 @@ def audit_sources(frames, positions, source_ids, *, tolerance=3, band=None) -> E
             if not usable.any():
                 continue
             # At least one frame at this scroll position must agree; repeated
-            # UI overlays at that same location do NOT gain extra votes.
+            # UI overlays at that same location do not gain extra votes.
             group_equal = np.zeros(w, dtype=bool)
             for k in members:
                 obs = frames[k, y].astype(np.int16)
