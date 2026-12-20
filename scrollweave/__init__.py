@@ -38,7 +38,7 @@ from .errors import (
     UnsupportedFormatError,
 )
 
-__version__ = '0.9.6'
+__version__ = '0.9.7'
 __all__ = [
     'AlignOptions',
     'AssembleTuning',

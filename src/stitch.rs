@@ -524,37 +524,46 @@ fn reconstruct_basic_uniform(images: &[Image], opts: &BasicOptions) -> SwResult<
             return err("known_positions must match input length");
         }
     }
-    // crop_ui cuts bands that look the same in every frame before stitching.
+    // crop_ui removes fixed interface bands by cropping width and height.
+    // Align the full frames first so cropping cannot strip features the
+    // matcher needs, then composite the cropped content at those positions.
     // Reported positions and viewport stay in original source coordinates.
     if opts.crop_ui && images.len() >= 2 {
         let (top, bottom, left, right) = fixed_ui_bounds(images);
         if top > 0 || bottom < h || left > 0 || right < w {
-            let cropped = images
+            let cw = right - left;
+            let ch = bottom - top;
+            let mut full_opts = opts.clone();
+            full_opts.crop_ui = false;
+            let full = reconstruct_basic_uniform(images, &full_opts)?;
+            let kept: Vec<usize> = (0..images.len())
+                .filter(|&i| full.positions[i].is_some())
+                .collect();
+            let cropped = kept
                 .iter()
-                .map(|im| im.crop(left, top, right - left, bottom - top))
+                .map(|&i| images[i].crop(left, top, cw, ch))
                 .collect::<SwResult<Vec<_>>>()?;
             let mut inner = opts.clone();
             inner.crop_ui = false;
-            inner.viewport = opts.viewport.map(|(vt, vb)| {
-                (
-                    vt.saturating_sub(top),
-                    vb.saturating_sub(top).min(bottom - top),
-                )
-            });
-            if let Some(known) = &opts.known_positions {
-                inner.known_positions = Some(
-                    known
-                        .iter()
-                        .map(|&(x, y)| (x - left as i32, y - top as i32))
-                        .collect(),
-                );
-            }
+            let cviewport = (
+                full.viewport.0.saturating_sub(top),
+                full.viewport.1.saturating_sub(top).min(ch),
+            );
+            inner.viewport = Some(cviewport);
+            inner.known_positions = Some(
+                kept.iter()
+                    .map(|&i| {
+                        let (x, y) = full.positions[i].unwrap();
+                        (x + left as i32, y + top as i32)
+                    })
+                    .collect(),
+            );
             if let Some(masks) = &opts.occlusion_masks {
                 inner.occlusion_masks = Some(
-                    masks
-                        .iter()
-                        .map(|m| {
-                            let mut out = Vec::with_capacity((right - left) * (bottom - top));
+                    kept.iter()
+                        .map(|&i| {
+                            let m = &masks[i];
+                            let mut out = Vec::with_capacity(cw * ch);
                             for y in top..bottom {
                                 out.extend_from_slice(&m[y * w + left..y * w + right]);
                             }
@@ -564,11 +573,12 @@ fn reconstruct_basic_uniform(images: &[Image], opts: &BasicOptions) -> SwResult<
                 );
             }
             let mut result = reconstruct_basic_uniform(&cropped, &inner)?;
-            result.viewport = (result.viewport.0 + top, result.viewport.1 + top);
-            for (x, y) in result.positions.iter_mut().flatten() {
-                *x += left as i32;
-                *y += top as i32;
+            let mut poses = vec![None; images.len()];
+            for (k, &i) in kept.iter().enumerate() {
+                poses[i] = result.positions[k];
             }
+            result.positions = poses;
+            result.viewport = (top + cviewport.0, top + cviewport.1);
             return Ok(result);
         }
     }
@@ -596,15 +606,10 @@ fn reconstruct_basic_uniform(images: &[Image], opts: &BasicOptions) -> SwResult<
             .map(|i| (i, i + 1))
             .chain((0..count.saturating_sub(2)).map(|i| (i, i + 2)))
             .collect::<Vec<_>>();
-        let allow_horizontal = false;
+        let min_votes = (h / 20).max(8);
         for (a, b) in pairs {
-            let m: Option<Match> = match_pair(
-                &feats[a],
-                &feats[b],
-                Some(&activity),
-                allow_horizontal,
-                opts.min_overlap,
-            );
+            let m: Option<Match> =
+                verified_pair_match(images, &feats, &activity, a, b, opts.min_overlap, min_votes);
             if let Some(m) = m {
                 if m.score >= opts.min_match_score && m.confidence >= 0.10 {
                     edges.push(Edge::new(a, b, &m))
@@ -660,7 +665,44 @@ fn reconstruct_basic_uniform(images: &[Image], opts: &BasicOptions) -> SwResult<
                     poses[i] = solution.positions[i]
                 }
             }
-            if sizes.len() > 1 {
+            // Ordered scroll positions must increase with input index. Under
+            // low overlap or heavy fixed UI the adjacent matcher can miss the
+            // true offset, and graph::solve then places a frame at or before
+            // its predecessor. Fall back to the robust all-pairs consensus
+            // estimate, which recovers the offset from non-adjacent pairs.
+            let kept_y: Vec<i32> = (0..count)
+                .filter(|&i| keep[i])
+                .filter_map(|i| poses[i].map(|p| p.1))
+                .collect();
+            let monotonic = kept_y.windows(2).all(|w| w[1] > w[0]);
+            // Interior scroll steps share one step size; only the final scroll
+            // may be short. An interior step far from the median means the
+            // adjacent matcher missed the true offset even though the positions
+            // still increase, so the consensus estimate is preferred there too.
+            let steps: Vec<i32> = kept_y.windows(2).map(|w| w[1] - w[0]).collect();
+            let consistent = if steps.len() >= 3 {
+                let interior = &steps[..steps.len() - 1];
+                let mut sorted = interior.to_vec();
+                sorted.sort_unstable();
+                let median = sorted[sorted.len() / 2];
+                let tol = (median / 3).max(3);
+                interior.iter().all(|&s| (s - median).abs() <= tol)
+            } else {
+                true
+            };
+            let mut used_fallback = false;
+            if !monotonic || !consistent {
+                if let Ok(ys) = scroll_positions(images, opts) {
+                    if ys.iter().all(|&v| v != i32::MAX) {
+                        for i in 0..count {
+                            poses[i] = Some((0, ys[i]));
+                            keep[i] = true;
+                        }
+                        used_fallback = true;
+                    }
+                }
+            }
+            if sizes.len() > 1 && !used_fallback {
                 warnings.push(format!(
                     "{} disconnected components; only largest component ({}/{}) was rendered",
                     sizes.len(),
@@ -884,30 +926,228 @@ fn layout_agreement(images: &[Image], positions: &[Option<(i32, i32)>]) -> f64 {
     agreeing as f64 / total as f64
 }
 
-/// Recover the scroll order of shuffled frames. Match every pair, find the
-/// scroll step shared by the most matches, and keep only offsets that are whole
-/// multiples of that step. Repeating fixed UI produces false offsets that are
-/// not step multiples, so this drops them. Returns frame indices sorted by
-/// scroll position.
-fn recover_scroll_order(images: &[Image], opts: &BasicOptions) -> SwResult<Vec<usize>> {
+/// Count pixel-identical content rows at a proposed vertical offset. A true
+/// scroll neighbor shares hundreds of rows; a repeating-UI alias aligns only a
+/// few, so this verifies an NCC offset against actual pixel support.
+fn row_votes_at(a: &Image, b: &Image, dy: i32) -> usize {
+    let stride = a.width * 3;
+    let h = a.height as i32;
+    let mut votes = 0;
+    for ya in 0..h {
+        let yb = ya - dy;
+        if yb < 0 || yb >= h {
+            continue;
+        }
+        let ra = &a.rgb[ya as usize * stride..(ya as usize + 1) * stride];
+        let first = &ra[0..3];
+        if ra.chunks_exact(3).all(|p| p == first) {
+            continue;
+        }
+        let rb = &b.rgb[yb as usize * stride..(yb as usize + 1) * stride];
+        if ra == rb {
+            votes += 1;
+        }
+    }
+    votes
+}
+
+/// Count pixel-identical rows at a vertical offset, ignoring stationary
+/// interface rows. A repeating-UI alias can align many fixed rows and pass the
+/// raw row check, so verifying an NCC offset against content rows only rejects
+/// aliases that have no scrolled-content support.
+fn content_row_votes_at(a: &Image, b: &Image, dy: i32, activity: &[f64]) -> usize {
+    let stride = a.width * 3;
+    let h = a.height as i32;
+    let mut votes = 0;
+    for ya in 0..h {
+        let yb = ya - dy;
+        if yb < 0 || yb >= h || activity[ya as usize] < 0.3 {
+            continue;
+        }
+        let ra = &a.rgb[ya as usize * stride..(ya as usize + 1) * stride];
+        let first = &ra[0..3];
+        if ra.chunks_exact(3).all(|p| p == first) {
+            continue;
+        }
+        let rb = &b.rgb[yb as usize * stride..(yb as usize + 1) * stride];
+        if ra == rb {
+            votes += 1;
+        }
+    }
+    votes
+}
+
+/// Score vertical offsets by pixel-identical content rows, ignoring stationary
+/// interface rows. A large fixed UI band can outvote the scrolled content at
+/// zero offset and dominate the NCC matcher, so this searches offsets by exact
+/// content-row support instead. Rows whose screen activity is low are
+/// stationary UI and are excluded; the remaining content rows are hashed so
+/// each candidate offset is scored in linear time. Returns every non-zero
+/// offset clearing the support floor, sorted by row support descending.
+fn content_offset(a: &Image, b: &Image, activity: &[f64], min_votes: usize) -> Vec<(i32, usize)> {
+    use std::collections::HashMap;
+    use std::hash::{Hash, Hasher};
+    fn row_hash(row: &[u8]) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        row.hash(&mut h);
+        h.finish()
+    }
+    let stride = a.width * 3;
+    let h = a.height as i32;
+    let is_content = |img: &Image, y: i32| -> bool {
+        if activity[y as usize] < 0.3 {
+            return false;
+        }
+        let row = &img.rgb[y as usize * stride..(y as usize + 1) * stride];
+        !row.chunks_exact(3).all(|p| p == &row[0..3])
+    };
+    let mut bmap: HashMap<u64, Vec<i32>> = HashMap::new();
+    for yb in 0..h {
+        if is_content(b, yb) {
+            let row = &b.rgb[yb as usize * stride..(yb as usize + 1) * stride];
+            bmap.entry(row_hash(row)).or_default().push(yb);
+        }
+    }
+    let mut votes: HashMap<i32, usize> = HashMap::new();
+    for ya in 0..h {
+        if !is_content(a, ya) {
+            continue;
+        }
+        let row = &a.rgb[ya as usize * stride..(ya as usize + 1) * stride];
+        if let Some(ybs) = bmap.get(&row_hash(row)) {
+            for &yb in ybs {
+                *votes.entry(ya - yb).or_insert(0) += 1;
+            }
+        }
+    }
+    let mut out: Vec<(i32, usize)> = votes
+        .into_iter()
+        .filter(|&(d, v)| d != 0 && v >= min_votes)
+        .collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out
+}
+
+/// Match a pair in both directions and keep the offset with the strongest
+/// pixel-row support. The NCC matcher is direction-sensitive and a large fixed
+/// UI band can inflate the score of a false alias; the direction backed by more
+/// identical content rows is the true scroll offset. Falls back to the forward
+/// NCC best when neither direction clears the row-support floor.
+fn verified_pair_match(
+    images: &[Image],
+    feats: &[Feature],
+    activity: &[f64],
+    a: usize,
+    b: usize,
+    min_overlap: f64,
+    min_votes: usize,
+) -> Option<Match> {
+    let mf = match_pair(&feats[a], &feats[b], Some(activity), false, min_overlap);
+    let mr = match_pair(&feats[b], &feats[a], Some(activity), false, min_overlap);
+    let mut best: Option<(Match, usize)> = None;
+    if let Some(m) = mf.clone() {
+        let rv = row_votes_at(&images[a], &images[b], m.dy);
+        if rv >= min_votes {
+            best = Some((m, rv));
+        }
+    }
+    if let Some(m) = mr {
+        let mut m = m;
+        m.dy = -m.dy;
+        m.dx = -m.dx;
+        let rv = row_votes_at(&images[a], &images[b], m.dy);
+        if rv >= min_votes && best.as_ref().map_or(true, |(_, brv)| rv > *brv) {
+            best = Some((m, rv));
+        }
+    }
+    match best {
+        Some((m, _)) => Some(m),
+        None => mf,
+    }
+}
+
+/// Estimate the vertical scroll position of every frame in input order. Match
+/// every pair in both directions with the same NCC matcher the ordered path
+/// uses, verify each offset against pixel-identical row support to drop
+/// repeating-UI aliases, detect the fundamental scroll step, and assign each
+/// frame an integer scroll index by consensus of its placed neighbors,
+/// rejecting any index already taken by another frame. Frames left out of the
+/// step chain, such as a short final scroll, attach by their best verified
+/// match, preferring placements that extend the covered range. Positions are
+/// relative to the anchor frame; an unplaced frame stays i32::MAX.
+fn scroll_positions(images: &[Image], opts: &BasicOptions) -> SwResult<Vec<i32>> {
     let n = images.len();
     if n <= 1 {
-        return Ok((0..n).collect());
+        return Ok(vec![0; n]);
     }
     let feats = images.iter().map(Feature::extract).collect::<Vec<_>>();
     let activity = screen_activity(&feats);
+    let min_votes = (images[0].height / 20).max(8);
     let mut edges = Vec::<(usize, usize, i32, f64)>::new();
+    let mut cache = vec![vec![None; n]; n];
+    let hf = images[0].height as f64;
+    let mut pair_votes: Vec<Vec<Vec<(i32, usize)>>> = vec![vec![Vec::new(); n]; n];
     for i in 0..n {
         for j in i + 1..n {
-            if let Some(m) = match_pair(
+            // Collect several offset hypotheses per pair: exact content-row
+            // support, which ignores stationary UI, and both NCC directions,
+            // which handle repeating content. The step structure and consensus
+            // below select the hypothesis consistent with the whole sequence.
+            let mut cands: Vec<(i32, f64)> = Vec::new();
+            let co = content_offset(&images[i], &images[j], &activity, min_votes);
+            if let Some(&(dy, rv)) = co.first() {
+                cands.push((dy, rv as f64 / hf));
+            }
+            pair_votes[i][j] = co;
+            let mij = match_pair(
                 &feats[i],
                 &feats[j],
                 Some(&activity),
                 false,
                 opts.min_overlap,
-            ) {
-                if m.score >= opts.min_match_score && m.confidence >= 0.10 {
-                    edges.push((i, j, m.dy, m.overlap));
+            );
+            let mji = match_pair(
+                &feats[j],
+                &feats[i],
+                Some(&activity),
+                false,
+                opts.min_overlap,
+            );
+            if let Some(m) = mij {
+                if m.dy != 0
+                    && m.score >= opts.min_match_score
+                    && m.confidence >= 0.10
+                    && content_row_votes_at(&images[i], &images[j], m.dy, &activity) >= min_votes
+                {
+                    cands.push((m.dy, m.confidence));
+                }
+            }
+            if let Some(m) = mji {
+                let dy = -m.dy;
+                if dy != 0
+                    && m.score >= opts.min_match_score
+                    && m.confidence >= 0.10
+                    && content_row_votes_at(&images[i], &images[j], dy, &activity) >= min_votes
+                {
+                    cands.push((dy, m.confidence));
+                }
+            }
+            cands.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+            cands.dedup_by(|a, b| a.0 == b.0);
+            for (dy, w) in cands {
+                edges.push((i, j, dy, w));
+            }
+            // The attachment cache uses the ordered path's reliable pair match,
+            // which falls back to the forward NCC best for sparse content. This
+            // bridges gaps the content-verified backbone misses; attachment
+            // prefers placements that extend the covered range, which aliases
+            // inside the range cannot fake.
+            if let Some(m) =
+                verified_pair_match(images, &feats, &activity, i, j, opts.min_overlap, min_votes)
+            {
+                if m.dy != 0 {
+                    cache[i][j] = Some((m.dy, m.confidence));
+                    cache[j][i] = Some((-m.dy, m.confidence));
                 }
             }
         }
@@ -915,161 +1155,202 @@ fn recover_scroll_order(images: &[Image], opts: &BasicOptions) -> SwResult<Vec<u
     if edges.is_empty() {
         return err("no reliable overlap matches; no forced guessing");
     }
-    // The scroll step is the offset shared by the most matches. Repeating
-    // chrome creates false offsets, but they are not whole multiples of the
-    // step, so keeping only step multiples drops them.
+    // Detect the fundamental scroll step. Adjacent frames dominate the edge
+    // set at dy = step, so score each candidate by the confidence of its k=1
+    // matches first and its higher multiples second. A minimum step size keeps
+    // tiny offsets from absorbing every edge through the loose tolerance.
+    let min_step = (images[0].height / 12).max(12) as i32;
     let mut step = 0i32;
-    let mut step_weight = 0f64;
+    let mut best_score = 0f64;
+    let mut best_k1 = 0f64;
     for &(_, _, cand, _) in &edges {
         let s = cand.abs();
-        if s == 0 {
+        if s < min_step {
             continue;
         }
-        let mut wt = 0.;
-        for &(_, _, dy, w) in &edges {
-            if (dy.abs() - s).abs() <= 3 {
-                wt += w;
+        let mut k1 = 0f64;
+        let mut mult = 0f64;
+        for &(_, _, dy, ow) in &edges {
+            let a = dy.abs();
+            let k = (a as f64 / s as f64).round() as i32;
+            if k >= 1 && (a - k * s).abs() <= 3 {
+                if k == 1 {
+                    k1 += ow;
+                } else {
+                    mult += ow;
+                }
             }
         }
-        if wt > step_weight {
-            step_weight = wt;
+        let score = k1 + 0.3 * mult;
+        if score > best_score || (score == best_score && k1 > best_k1) {
+            best_score = score;
+            best_k1 = k1;
             step = s;
         }
     }
-    if step == 0 {
-        return err("no reliable overlap matches; no forced guessing");
-    }
     let is_step = |dy: i32| {
+        if step == 0 {
+            return true;
+        }
         let a = dy.abs();
         let k = (a as f64 / step as f64).round() as i32;
         k >= 1 && (a - k * step).abs() <= 3
     };
-    let mut clean: Vec<(usize, usize, i32, f64)> = edges
-        .iter()
-        .copied()
-        .filter(|&(_, _, dy, _)| is_step(dy))
-        .collect();
-    if clean.is_empty() {
-        clean = edges.clone();
-    }
-    clean.sort_by(|a, b| b.3.total_cmp(&a.3));
-    // Build the chain from the highest-overlap step edges. True scroll
-    // neighbors share the most pixels; a false alias that happens to land near
-    // a step multiple has far less overlap and must not place a frame.
-    let max_w = clean.iter().map(|e| e.3).fold(0f64, f64::max);
-    let backbone: Vec<(usize, usize, i32, f64)> = clean
-        .iter()
-        .copied()
-        .filter(|e| e.3 >= 0.8 * max_w)
-        .collect();
-    let tree_edges = if backbone.is_empty() {
-        &clean
-    } else {
-        &backbone
-    };
-    fn root(parent: &mut [usize], a: usize) -> usize {
-        let mut x = a;
-        while parent[x] != x {
-            parent[x] = parent[parent[x]];
-            x = parent[x];
-        }
-        x
-    }
-    let mut parent = (0..n).collect::<Vec<_>>();
-    let mut adj = vec![Vec::<(usize, i32)>::new(); n];
-    for &(a, b, dy, _) in tree_edges {
-        let ra = root(&mut parent, a);
-        let rb = root(&mut parent, b);
-        if ra != rb {
-            parent[ra] = rb;
-            adj[a].push((b, dy));
-            adj[b].push((a, -dy));
-        }
-    }
-    let mut y = vec![i32::MAX; n];
-    y[0] = 0;
-    let mut stack = vec![0];
-    while let Some(a) = stack.pop() {
-        for &(b, dy) in &adj[a] {
-            if y[b] == i32::MAX {
-                y[b] = y[a].saturating_add(dy);
-                stack.push(b);
+    // Recover step-multiple offsets that the per-pair maximum missed. A pair
+    // whose strongest content-row match is a repeating-content alias still
+    // carries the true scroll offset among its candidates; add the best
+    // step-multiple candidate so the consensus can use it.
+    if step > 0 {
+        let mut has_step = vec![vec![false; n]; n];
+        for &(a, b, dy, _) in &edges {
+            if is_step(dy) {
+                has_step[a][b] = true;
+                has_step[b][a] = true;
             }
         }
-    }
-    // Frames left out of the step chain, such as a short final scroll, attach
-    // to a placed frame by counting pixel-identical rows. The true neighbor
-    // shares hundreds of rows; a repeated-chrome alias shares only a few.
-    fn row_offset(a: &Image, b: &Image) -> Option<(i32, usize)> {
-        use std::collections::HashMap;
-        use std::hash::{Hash, Hasher};
-        let stride = a.width * 3;
-        let mut buckets: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
-        for (k, im) in [a, b].iter().enumerate() {
-            for y in 0..a.height {
-                let row = &im.rgb[y * stride..(y + 1) * stride];
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                row.hash(&mut hasher);
-                buckets.entry(hasher.finish()).or_default().push((k, y));
-            }
-        }
-        let mut votes: HashMap<i32, usize> = HashMap::new();
-        for entries in buckets.values() {
-            for &(ka, ya) in entries {
-                for &(kb, yb) in entries {
-                    if ka == 0 && kb == 1 {
-                        let dy = ya as i32 - yb as i32;
-                        if dy != 0 {
-                            *votes.entry(dy).or_insert(0) += 1;
-                        }
+        for i in 0..n {
+            for j in i + 1..n {
+                if has_step[i][j] {
+                    continue;
+                }
+                if let Some(&(dy, rv)) = pair_votes[i][j].iter().find(|&&(dy, _)| is_step(dy)) {
+                    let w = rv as f64 / hf;
+                    if cache[i][j].map_or(true, |(_, cw)| w > cw) {
+                        cache[i][j] = Some((dy, w));
+                        cache[j][i] = Some((-dy, w));
                     }
+                    edges.push((i, j, dy, w));
                 }
             }
         }
-        votes.into_iter().max_by_key(|&(_, c)| c)
     }
-    let min_votes = (images[0].height / 20).max(8);
+    // Assign each frame an integer scroll index by consensus. A true position
+    // is supported by several placed neighbors; a repeating-UI alias at the
+    // step offset agrees with only one frame, so majority voting rejects it.
+    // Quantizing by the step turns each verified offset into an integer index
+    // difference, which makes inconsistent aliases easy to outvote.
+    let q = if step > 0 { step } else { 1 };
+    let mut adj = vec![Vec::<(usize, i32, f64)>::new(); n];
+    for &(a, b, dy, w) in &edges {
+        if step == 0 || is_step(dy) {
+            let kd = (dy as f64 / q as f64).round() as i32;
+            if kd != 0 {
+                // edge (a, b, dy) means scroll[b] = scroll[a] + dy, so the
+                // entry stored at u reads k[u] = k[v] + kd.
+                adj[b].push((a, kd, w));
+                adj[a].push((b, -kd, w));
+            }
+        }
+    }
+    let mut k = vec![i32::MAX; n];
+    // Anchor at the frame with the most step-edge neighbors so the consensus
+    // grows from the well-connected core of the scroll chain. An arbitrary
+    // first frame can be a short final scroll with no step edge, which would
+    // leave the consensus unable to start.
+    let anchor = (0..n).max_by_key(|&i| adj[i].len()).unwrap_or(0);
+    k[anchor] = 0;
     loop {
-        let mut progress = false;
+        // Each scroll index holds one frame. A candidate index already taken
+        // by another frame is a false alias, so drop that vote.
+        let occupied: Vec<i32> = k.iter().copied().filter(|&v| v != i32::MAX).collect();
+        // (frame, index, support count, support weight)
+        let mut best: Option<(usize, i32, usize, f64)> = None;
+        for u in 0..n {
+            if k[u] != i32::MAX {
+                continue;
+            }
+            let mut votes: Vec<(i32, usize, f64)> = Vec::new();
+            for &(v, kd, w) in &adj[u] {
+                if k[v] == i32::MAX {
+                    continue;
+                }
+                let kc = k[v].saturating_add(kd);
+                if occupied.contains(&kc) {
+                    continue;
+                }
+                if let Some(e) = votes.iter_mut().find(|(kk, _, _)| *kk == kc) {
+                    e.1 += 1;
+                    e.2 += w;
+                } else {
+                    votes.push((kc, 1, w));
+                }
+            }
+            for &(kc, cnt, wt) in &votes {
+                let better = match best {
+                    None => true,
+                    Some((_, _, bc, bw)) => cnt > bc || (cnt == bc && wt > bw),
+                };
+                if better {
+                    best = Some((u, kc, cnt, wt));
+                }
+            }
+        }
+        match best {
+            Some((u, kc, _, _)) => k[u] = kc,
+            None => break,
+        }
+    }
+    let mut y: Vec<i32> = k
+        .iter()
+        .map(|&kk| {
+            if kk == i32::MAX {
+                i32::MAX
+            } else {
+                kk.saturating_mul(q)
+            }
+        })
+        .collect();
+    // Frames left out of the backbone, such as a short final scroll or a
+    // variable step, attach by their raw best match. Prefer placements that
+    // extend the covered range over ones inside it, which repeating UI can fake.
+    loop {
         let placed: Vec<i32> = y.iter().copied().filter(|&v| v != i32::MAX).collect();
-        let ymin = placed.iter().copied().min().unwrap_or(0);
-        let ymax = placed.iter().copied().max().unwrap_or(0);
+        if placed.is_empty() {
+            break;
+        }
+        let ymin = placed.iter().copied().min().unwrap();
+        let ymax = placed.iter().copied().max().unwrap();
+        let mut best_ext: Option<(usize, i32, f64)> = None;
+        let mut best_any: Option<(usize, i32, f64)> = None;
         for u in 0..n {
             if y[u] != i32::MAX {
                 continue;
             }
-            let mut best_ext: Option<(i32, usize)> = None;
-            let mut best_any: Option<(i32, usize)> = None;
             for v in 0..n {
                 if y[v] == i32::MAX {
                     continue;
                 }
-                if let Some((dy, votes)) = row_offset(&images[v], &images[u]) {
-                    if votes >= min_votes {
-                        let pos = y[v].saturating_add(dy);
-                        if best_any.map_or(true, |(_, bv)| votes > bv) {
-                            best_any = Some((pos, votes));
-                        }
-                        // A leftover scroll frame extends the covered range
-                        // instead of landing inside it, which repeated chrome
-                        // can otherwise fake.
-                        if (pos > ymax || pos < ymin) && best_ext.map_or(true, |(_, bv)| votes > bv)
-                        {
-                            best_ext = Some((pos, votes));
-                        }
+                if let Some((dy, w)) = cache[v][u] {
+                    if w < 0.10 {
+                        continue;
+                    }
+                    let pos = y[v].saturating_add(dy);
+                    if placed.contains(&pos) {
+                        continue;
+                    }
+                    if best_any.map_or(true, |(_, _, bw)| w > bw) {
+                        best_any = Some((u, pos, w));
+                    }
+                    if (pos > ymax || pos < ymin) && best_ext.map_or(true, |(_, _, bw)| w > bw) {
+                        best_ext = Some((u, pos, w));
                     }
                 }
             }
-            if let Some((pos, _)) = best_ext.or(best_any) {
-                y[u] = pos;
-                progress = true;
-            }
         }
-        if !progress {
-            break;
+        match best_ext.or(best_any) {
+            Some((u, pos, _)) => y[u] = pos,
+            None => break,
         }
     }
-    let mut order = (0..n).collect::<Vec<_>>();
+    Ok(y)
+}
+
+/// Recover the scroll order of shuffled frames by estimating their scroll
+/// positions and sorting frames by position. Returns frame indices sorted by
+/// scroll position.
+fn recover_scroll_order(images: &[Image], opts: &BasicOptions) -> SwResult<Vec<usize>> {
+    let y = scroll_positions(images, opts)?;
+    let mut order = (0..images.len()).collect::<Vec<_>>();
     order.sort_by_key(|&i| (y[i] == i32::MAX, y[i], i));
     Ok(order)
 }
@@ -1295,6 +1576,105 @@ mod tests {
         };
         let res = stitch_basic(&shuffled, &options).unwrap();
         assert_eq!(res.image, doc);
+    }
+
+    #[test]
+    fn unordered_variable_step_with_fixed_band() {
+        let w = 60usize;
+        let fh = 120usize;
+        let band = 20usize;
+        let content_h = fh - band;
+        let doc = texture(w, 400);
+        let origins = [0usize, 37, 80, 110, 150, 190, 230, 280];
+        let mut frames = Vec::new();
+        for &origin in &origins {
+            let mut f = Image::solid(w, fh, [255, 255, 255]).unwrap();
+            let content = doc.crop(0, origin, w, content_h).unwrap();
+            for y in 0..content_h {
+                for x in 0..w {
+                    f.set(x, y, content.pixel(x, y));
+                }
+            }
+            // A fixed bottom band stays at the same screen position in every
+            // frame, like a cookie sheet, and must not alias the scroll order.
+            for y in content_h..fh {
+                for x in 0..w {
+                    let v = ((x * 7 + y * 13) % 256) as u8;
+                    f.set(x, y, [v, 120, 200]);
+                }
+            }
+            frames.push(f);
+        }
+        // shuffled[k] is frames[perm[k]]; recover the ascending scroll order.
+        let perm = [5usize, 0, 7, 2, 4, 1, 6, 3];
+        let shuffled: Vec<Image> = perm.iter().map(|&k| frames[k].clone()).collect();
+        let order = recover_scroll_order(&shuffled, &BasicOptions::default()).unwrap();
+        let recovered_origins: Vec<usize> = order.iter().map(|&k| origins[perm[k]]).collect();
+        let mut sorted = origins.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(recovered_origins, sorted);
+    }
+
+    #[test]
+    fn unordered_large_fixed_header_outvotes_content() {
+        // A fixed non-uniform header taller than the scrolled content overlap
+        // makes zero offset share more identical rows than the true scroll
+        // offset. Recovery must ignore the stationary header and order by the
+        // content rows instead.
+        let w = 60usize;
+        let fh = 200usize;
+        let band = 120usize;
+        let content_h = fh - band;
+        let doc = texture(w, 330);
+        let origins = [0usize, 50, 100, 150, 200, 250];
+        let mut frames = Vec::new();
+        for &origin in &origins {
+            let mut f = Image::solid(w, fh, [255, 255, 255]).unwrap();
+            for y in 0..band {
+                for x in 0..w {
+                    let v = ((x * 11 + y * 5 + (x * y) % 97) % 256) as u8;
+                    f.set(x, y, [v, v.wrapping_add(40), 180]);
+                }
+            }
+            let content = doc.crop(0, origin, w, content_h).unwrap();
+            for y in 0..content_h {
+                for x in 0..w {
+                    f.set(x, band + y, content.pixel(x, y));
+                }
+            }
+            frames.push(f);
+        }
+        let perm = [3usize, 0, 5, 1, 4, 2];
+        let shuffled: Vec<Image> = perm.iter().map(|&k| frames[k].clone()).collect();
+        let order = recover_scroll_order(&shuffled, &BasicOptions::default()).unwrap();
+        let recovered_origins: Vec<usize> = order.iter().map(|&k| origins[perm[k]]).collect();
+        let mut sorted = origins.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(recovered_origins, sorted);
+    }
+
+    #[test]
+    fn unordered_short_final_scroll_first() {
+        // A large scroll step with a short final scroll. The shuffled input
+        // starts with the final frame, whose only neighbor is a non-step offset
+        // away. The consensus must anchor on a well-connected frame and attach
+        // the short final scroll afterwards, rather than stall on the first
+        // frame.
+        let w = 60usize;
+        let fh = 120usize;
+        let doc = texture(w, 420);
+        let origins = [0usize, 50, 100, 150, 200, 250, 280];
+        let frames: Vec<Image> = origins
+            .iter()
+            .map(|&o| doc.crop(0, o, w, fh).unwrap())
+            .collect();
+        let perm = [6usize, 2, 0, 4, 1, 5, 3];
+        let shuffled: Vec<Image> = perm.iter().map(|&k| frames[k].clone()).collect();
+        let order = recover_scroll_order(&shuffled, &BasicOptions::default()).unwrap();
+        let recovered_origins: Vec<usize> = order.iter().map(|&k| origins[perm[k]]).collect();
+        let mut sorted = origins.to_vec();
+        sorted.sort_unstable();
+        assert_eq!(recovered_origins, sorted);
     }
 
     #[test]

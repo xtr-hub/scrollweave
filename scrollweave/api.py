@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from array import array
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
@@ -575,7 +575,8 @@ class AlignOptions:
     # output pixel comes from a single source frame.
     place_only: bool = False
     # Remove fixed interface bands repeated across frames by cropping width and
-    # height. Requires all frames to share one size.
+    # height, and clean the remaining stationary UI with the learned predictor
+    # when PyTorch is available. Requires all frames to share one size.
     crop_ui: bool = False
     tuning: AssembleTuning = field(default_factory=AssembleTuning)
 
@@ -854,9 +855,11 @@ def stitch_basic(
     By default frames are matched in the supplied order. Set options.unordered to
     recover the order automatically, options.place_only to composite whole frames
     without per-pixel blending, or options.crop_ui to remove fixed interface bands
-    by cropping. The result always carries confidence, support_fraction and
-    unverified_fraction. Pass diagnostics=True for the per-pixel confidence,
-    coverage, provenance and screen mask images.
+    by cropping. crop_ui also cleans the remaining stationary UI with the learned
+    predictor when PyTorch is available, so the cropped page has no UI residue.
+    The result always carries confidence, support_fraction and unverified_fraction.
+    Pass diagnostics=True for the per-pixel confidence, coverage, provenance and
+    screen mask images.
     """
     from ._binding import stitch_basic as native_stitch
 
@@ -884,6 +887,17 @@ def stitch_basic(
         from .mask_model import predict_ui_masks
 
         ui_masks = predict_ui_masks(frames)
+    if options.crop_ui and ui_masks is None:
+        # Geometric cropping removes rigid fixed bands. Semi-transparent rails
+        # and floating elements need the learned predictor, so call it
+        # automatically to yield a clean page. Without PyTorch, fall back to
+        # whole-frame placement to avoid per-pixel voting ghosts.
+        try:
+            from .mask_model import predict_ui_masks
+
+            ui_masks = predict_ui_masks(frames)
+        except InvalidArgumentError:
+            options = replace(options, place_only=True)
     band = _viewport(viewport, frames[0].height, frames[0].width)
     return native_stitch(frames, poses, band, options, diagnostics, ui_masks)
 

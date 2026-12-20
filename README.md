@@ -180,7 +180,9 @@ band shows per-pixel voting fragments; the right band shows whole-frame placemen
 Set `crop_ui=True` to remove headers, footers and side rails that repeat across
 frames. ScrollWeave detects the bands that look the same in every frame and cuts
 them from the frame width and height before stitching. All frames must share one
-size.
+size. When no explicit `ui_masks` are given, `crop_ui` calls the learned predictor
+automatically so semi-transparent rails and floating elements are cleaned too; this
+requires the `mask` extra. Without PyTorch it falls back to `place_only`.
 
 ```python
 result = stitch_basic(frames, options=AlignOptions(crop_ui=True))

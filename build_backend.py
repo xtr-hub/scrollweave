@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 DIST = 'scrollweave'
-VERSION = '0.9.6'
+VERSION = '0.9.7'
 
 
 def _platform():

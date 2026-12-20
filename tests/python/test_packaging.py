@@ -35,14 +35,14 @@ class PackagingTests(unittest.TestCase):
             'cli': version('crates/scrollweave-cli/Cargo.toml'),
             'pyproject': version('pyproject.toml'),
         }
-        self.assertEqual(set(versions.values()), {'0.9.6'}, versions)
+        self.assertEqual(set(versions.values()), {'0.9.7'}, versions)
 
     def test_can_prepare_metadata(self):
         with tempfile.TemporaryDirectory() as d:
             folder = backend.prepare_metadata_for_build_wheel(d)
             metadata = (Path(d) / folder / 'METADATA').read_text(encoding='utf-8')
             self.assertIn('Name: scrollweave', metadata)
-            self.assertIn('Version: 0.9.6', metadata)
+            self.assertIn('Version: 0.9.7', metadata)
             self.assertIn('Provides-Extra: mask', metadata)
             self.assertIn('torch>=1.13; extra == "mask"', metadata)
 
